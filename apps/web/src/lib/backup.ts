@@ -1,0 +1,75 @@
+import { spawn, spawnSync } from "node:child_process";
+import { createWriteStream } from "node:fs";
+import { mkdir, readdir, rm, stat } from "node:fs/promises";
+import path from "node:path";
+import { pipeline } from "node:stream/promises";
+import { createGzip } from "node:zlib";
+
+const PREFIX = "leadflow-";
+
+/** Repo root: npm scripts run from apps/web; in Docker the cwd is already the root. */
+function repoRoot() {
+  return process.cwd().replace(/[\\/]apps[\\/]web$/, "");
+}
+
+export function backupDir() {
+  const dir = process.env.BACKUP_DIR || "./backups";
+  return path.isAbsolute(dir) ? dir : path.resolve(repoRoot(), dir);
+}
+
+function hasPgDump() {
+  return spawnSync("pg_dump", ["--version"], { stdio: "ignore" }).status === 0;
+}
+
+/**
+ * Daily Postgres backup: pg_dump → gzip → BACKUP_DIR/leadflow-YYYY-MM-DD-HHmm.sql.gz, keeping the newest
+ * BACKUP_KEEP files (default 14). Uses a local pg_dump if installed, otherwise the one inside the
+ * postgres Docker container (works out of the box on Windows + Docker Desktop).
+ */
+export async function runBackup(): Promise<{ file: string; bytes: number; removed: string[] }> {
+  const url = process.env.DATABASE_URL;
+  if (!url) throw new Error("DATABASE_URL is not set");
+  const dir = backupDir();
+  await mkdir(dir, { recursive: true });
+  const stamp = new Date().toISOString().replace(/[:T]/g, "-").slice(0, 16);
+  const file = path.join(dir, `${PREFIX}${stamp}.sql.gz`);
+
+  const db = new URL(url.split("?")[0]);
+  const args = ["--no-owner", "--no-privileges", "--clean", "--if-exists"];
+  const child = hasPgDump()
+    ? spawn("pg_dump", [...args, url.split("?")[0]], { stdio: ["ignore", "pipe", "pipe"] })
+    : spawn(
+        "docker",
+        ["compose", "exec", "-T", "postgres", "pg_dump", ...args, "-U", decodeURIComponent(db.username), decodeURIComponent(db.pathname.slice(1))],
+        { stdio: ["ignore", "pipe", "pipe"], cwd: repoRoot() },
+      );
+
+  let stderr = "";
+  child.stderr.on("data", (d) => (stderr += d));
+  const exited = new Promise<number>((resolve, reject) => {
+    child.on("error", reject);
+    child.on("close", (code) => resolve(code ?? 1));
+  });
+  await pipeline(child.stdout, createGzip(), createWriteStream(file));
+  const code = await exited;
+  if (code !== 0) {
+    await rm(file, { force: true });
+    throw new Error(`pg_dump failed: ${stderr.trim().split("\n").pop() ?? code}`);
+  }
+
+  const keep = Math.max(1, Number(process.env.BACKUP_KEEP ?? 14));
+  const all = (await readdir(dir)).filter((f) => f.startsWith(PREFIX) && f.endsWith(".sql.gz")).sort().reverse();
+  const removed = all.slice(keep);
+  for (const f of removed) await rm(path.join(dir, f), { force: true });
+  return { file, bytes: (await stat(file)).size, removed };
+}
+
+export async function listBackups() {
+  const dir = backupDir();
+  try {
+    const files = (await readdir(dir)).filter((f) => f.startsWith(PREFIX) && f.endsWith(".sql.gz")).sort().reverse();
+    return Promise.all(files.map(async (f) => ({ name: f, bytes: (await stat(path.join(dir, f))).size })));
+  } catch {
+    return [];
+  }
+}

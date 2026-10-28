@@ -1,0 +1,607 @@
+# How LeadFlow Works — End to End
+
+This document explains how every part of LeadFlow works together: what runs where, how data
+moves, and what happens behind each button. For setup instructions see [README.md](README.md);
+for the original plan and schema overview see [PLAN.md](PLAN.md).
+
+---
+
+## 1. The big picture
+
+LeadFlow is an outreach CRM for a freelance SEO / web developer. You find leads, LeadFlow helps
+you research them, audit their websites, write personalized outreach, and remember every
+follow-up. Two rules shape everything:
+
+1. **LeadFlow never sends anything.** It writes drafts. You copy them (or open them in Gmail /
+   your mail app / the social profile), send them yourself, then click **Mark as sent** so
+   LeadFlow can log it and schedule the next step. Replies are pasted in by you.
+2. **Everything is free and self-hosted except AI.** AI calls use your own OpenAI / Gemini /
+   Claude keys. Everything else — database, queue, audits, embeddings, notifications — runs on
+   your machine or VPS at no cost.
+
+### The five running pieces
+
+```
+ Browser (you)
+    │  HTTPS (Caddy on a VPS) / http://localhost:3000 locally
+    ▼
+ ┌─────────────────────────────┐        ┌──────────────────────────────┐
+ │ WEB APP  (apps/web)         │  REST  │ AI SERVICE  (apps/agents)    │
+ │ Next.js 16 · Auth.js        │──────▶ │ FastAPI · LangGraph          │
+ │ pages, server actions,      │  + SSE │ research · audit · scripts   │
+ │ API routes                  │◀────── │ follow-up · reply classifier │
+ └──────────────┬──────────────┘        │ fastembed · Lighthouse       │
+                │ Prisma                └───────────────┬──────────────┘
+                ▼                                       │ psycopg
+ ┌─────────────────────────────┐                        │
+ │ POSTGRES 17 + pgvector      │◀───────────────────────┘
+ │ all app data, embeddings,   │
+ │ LangGraph checkpoints       │◀──────────┐
+ └─────────────────────────────┘           │ Prisma
+                                ┌──────────┴──────────────────┐
+ ┌─────────────────────────┐    │ WORKER  (apps/web/worker)   │
+ │ REDIS 7                 │◀──▶│ BullMQ: sequences, AI       │
+ │ BullMQ job queue        │    │ drafts, reminders, digest,  │
+ └─────────────────────────┘    │ rescoring, nightly backup   │
+                                └─────────────────────────────┘
+```
+
+| Piece | Code | Started by | Port |
+|---|---|---|---|
+| Web app | `apps/web/src` | `npm run dev` (or `web` container) | 3000 |
+| Background worker | `apps/web/worker` | `npm run worker` (or `worker` container) | — |
+| AI service | `apps/agents/app` | `npm run agents` (or `agents` container) | 8000 (internal only) |
+| PostgreSQL + pgvector | `packages/db/prisma` | `docker compose up -d postgres` | 5432 |
+| Redis | — | `docker compose up -d redis` | 6379 |
+
+The web app and the worker share one codebase (`apps/web`), so the scheduling, notification and
+AI-calling logic lives in one place (`apps/web/src/lib`) and is used by both.
+
+---
+
+## 2. Repository map
+
+```
+AI-Lead-CRM/
+├── apps/
+│   ├── web/                         Next.js app + worker
+│   │   ├── src/app/(auth)/          login & first-run setup pages
+│   │   ├── src/app/(app)/           every signed-in page (Today, Leads, Pipeline, …)
+│   │   │   ├── page.tsx             Today view (home)
+│   │   │   ├── leads/               list, import wizard, lead profile, server actions
+│   │   │   ├── pipeline/            Kanban board
+│   │   │   ├── sequences/           sequence list, builder, enrollment actions
+│   │   │   ├── templates/           template library
+│   │   │   ├── tasks/               Mark as sent / snooze / skip / classify actions
+│   │   │   ├── analytics/  ai-usage/  notifications/
+│   │   │   └── settings/            profile, AI keys, outreach, hours, notifications,
+│   │   │                            stages, tags, custom fields, do-not-contact, backups
+│   │   ├── src/app/api/             route handlers: auth, AI streaming, exports, PDF,
+│   │   │                            notifications, push subscriptions
+│   │   ├── src/lib/                 all business logic (see §12)
+│   │   ├── src/components/          UI (shadcn-style on Radix), charts, composer, panels
+│   │   ├── worker/                  BullMQ worker entry + scheduled jobs
+│   │   └── public/sw.js             service worker for browser push
+│   └── agents/                      Python AI service
+│       ├── app/main.py              FastAPI routes + SSE streaming
+│       ├── app/graph.py             LangGraph graph (nodes, routing, human review)
+│       ├── app/agents.py            the five agents
+│       ├── app/llm.py               get_llm() factory, provider fallback, error messages
+│       ├── app/audit/               website checks, Lighthouse runner, rule-based problems
+│       ├── app/embeddings.py        fastembed + pgvector storage and search
+│       ├── app/fetch.py             SSRF-safe website fetching
+│       ├── prompts/*.md             editable prompts
+│       └── lighthouse/              local Lighthouse CLI install
+├── packages/db/                     Prisma schema, migrations, seed, shared client
+├── scripts/                         with-env.mjs (loads .env), agents.mjs (Python helper)
+├── deploy/Caddyfile                 free HTTPS on a VPS
+├── docker-compose.yml               full stack; docker-compose.prod.yml adds Caddy
+└── backups/                         nightly pg_dump files
+```
+
+---
+
+## 3. Configuration and startup
+
+- **One `.env` file at the repo root** is shared by everything.
+  - The web app and worker load it through `scripts/with-env.mjs`, which reads `.env` (if it
+    exists) and then starts Next.js / the worker. In Docker there is no `.env`; the variables come
+    from `docker-compose.yml`, and the wrapper does nothing.
+  - Prisma loads it in `packages/db/prisma.config.ts`; the AI service loads it through
+    `pydantic-settings` (`apps/agents/app/config.py`).
+- **Important variables:** `DATABASE_URL`, `REDIS_URL`, `AUTH_SECRET`, `ENCRYPTION_KEY`
+  (encrypts API keys), `AGENTS_URL` + `AGENTS_INTERNAL_SECRET` (web ↔ AI service),
+  `VAPID_*` (browser push), `BACKUP_DIR` / `BACKUP_KEEP`. Every variable is documented in
+  `.env.example`.
+- **Database schema** lives in `packages/db/prisma/schema.prisma`; migrations are in
+  `packages/db/prisma/migrations`. The web container runs `prisma migrate deploy` on start.
+- **Prisma client** (`packages/db/src/index.ts`) is created lazily on first use, so builds and
+  imports work without a database.
+
+---
+
+## 4. Signing in and security
+
+**First run.** If no user exists, `/login` redirects to `/setup`. Setup creates the owner
+account (bcrypt-hashed password), default settings and the 8 default pipeline stages, then signs
+you in. `/setup` disables itself once an owner exists. (Alternatively `npm run db:seed` creates
+the owner from `SEED_OWNER_*` plus 20 sample leads.)
+
+**Login.** Auth.js (next-auth v5) with an email + password credentials provider
+(`apps/web/src/auth.ts`). Sessions are signed JWT cookies. Wrong passwords take the same time as
+unknown emails, so the login can't be used to discover which emails exist.
+
+**Protection layers**
+- `src/proxy.ts` redirects signed-out visitors to `/login` (a fast first check).
+- Every page and server action calls `requireUserId()`, and every database query is filtered by
+  `userId` — a lead, task or script can only be touched by its owner.
+- Server Actions get Next.js's built-in CSRF protection (Origin must match Host). API route
+  handlers that change data use the same check (`src/lib/http.ts`).
+- AI keys and the Telegram bot token are encrypted with **AES-256-GCM** (`src/lib/crypto.ts`)
+  before being stored. The browser only ever sees a masked value like `sk-...abcd`.
+- The AI service is internal: every request needs the `X-Internal-Secret` header, and in Docker
+  it isn't exposed outside the network.
+- The website fetcher refuses localhost / private-network addresses and re-checks every redirect
+  (protects your network from a malicious lead URL).
+
+---
+
+## 5. Leads
+
+### 5.1 Importing a CSV / Excel file
+
+Page: **Leads → Import** (`src/app/(app)/leads/import/`)
+
+1. **Upload.** The file is read **in your browser** (`src/lib/leads/parse-file.ts` — papaparse
+   for CSV, SheetJS for XLSX). Up to 20,000 rows / 15 MB.
+2. **Map columns.** `guessMapping()` (`src/lib/leads/fields.ts`) matches headers like
+   "E-mail Address" → Email, "IG" → Instagram, "Industry" → Niche. You can adjust, map to custom
+   fields, and save the mapping as a **preset** for next time.
+3. **Validate + detect duplicates** (`src/lib/leads/import.ts`, all pure and unit-tested):
+   - `mapRow()` cleans every row: emails lowercased and validated, websites given `https://`,
+     phones normalized to international format with libphonenumber (default country from
+     Settings, e.g. `0300 7654321` → `+923007654321`), country names → codes (`Pakistan` → `PK`).
+     Invalid fields are dropped with a warning; rows with nothing identifying are rejected.
+   - The browser sends only the emails/phones/domains to the server, which returns matching
+     existing leads. `findDuplicates()` then flags rows matching an **existing lead** (by email,
+     phone or website domain — shared domains like facebook.com are ignored) or an **earlier row
+     in the same file**.
+4. **Review.** For each duplicate choose **Skip**, **Merge** or **Create anyway**. Pick a stage
+   and tags for the new leads.
+5. **Import.** Rows are sent in chunks of 200. The server **re-validates every field** (never
+   trusts the browser), creates leads with their socials and tags, or merges: `mergeLead()` only
+   fills empty fields and appends notes — it never overwrites your data. An `ImportJob` row
+   records the counts.
+6. **Summary** shows imported / merged / skipped / errors, with a downloadable **error CSV**.
+   All imported leads are then scored (§9).
+
+### 5.2 Leads table, Kanban, profile
+
+- **Leads table** (`leads/page.tsx`, `leads-table.tsx`): filtering, sorting and paging happen on
+  the server (`src/lib/leads/query.ts`), driven by the URL (`?stage=…&followUp=overdue`), so
+  filtered views are bookmarkable. Bulk actions: change stage, tag/untag, add to sequence,
+  export CSV, delete (soft delete — `deletedAt` is set, history is kept).
+- **Pipeline (Kanban)** (`pipeline/kanban-board.tsx`): dnd-kit drag-and-drop. Dropping a card
+  calls `moveLead()`, which changes the stage and stores a fractional `stageOrder` (midpoint
+  between the neighbouring cards) so ordering never needs renumbering. Every stage change writes
+  a `STAGE_CHANGE` entry on the lead's timeline.
+- **Lead profile** (`leads/[id]/page.tsx`): contact details (copy, call, WhatsApp link), socials,
+  problem found, research, tags, follow-up date, sequences, and tabs: Overview · Timeline ·
+  Scripts · Audit · Tasks.
+
+### 5.3 The timeline and quick-log
+
+Everything that happens with a lead is an **Interaction** row: emails sent, replies, calls,
+DMs, Looms, meetings, notes, stage changes and AI actions. Each has a type, direction (IN / OUT /
+NONE), text, date, and optional attribution (template, sequence step, A/B variant, script).
+
+**Quick-log** buttons (or press **L**) open a dialog to record something you did outside
+LeadFlow. Automatic side effects (`leads/actions.ts → logInteraction`):
+
+| You log | LeadFlow also |
+|---|---|
+| Email / call / DM / Loom sent | updates "last contacted", moves the lead to **Contacted** (only forward) |
+| Reply pasted (IN) | moves to **Replied**, **pauses all their sequences**, then runs the classifier (§8.4) |
+| Call outcome "Meeting booked" or a meeting | moves to **Call Booked**; a meeting also creates a `Meeting` row and pauses sequences |
+| Any of the above | recalculates the lead score |
+
+---
+
+## 6. The AI service (apps/agents)
+
+### 6.1 How the web app calls it
+
+```
+Browser ──POST /api/ai/{research|audit|scripts}──▶ Next.js route (src/app/api/ai/[task])
+                                                   │  1. auth + same-origin check
+                                                   │  2. cache check (§6.5)
+                                                   │  3. resolveProviders(): decrypt keys,
+                                                   │     order = chosen provider, then fallbacks
+                                                   ▼
+                                     AI service POST /{task}?stream=1
+                                     (X-Internal-Secret header)
+                                                   │
+          ◀── SSE "progress" events ───────────────┤  e.g. "Running Lighthouse (mobile)…"
+          ◀── SSE "done" / "error" ────────────────┘
+                                                   │  4. save results (Audit, Script, Lead.research)
+                                                   │  5. log token usage + cost (AiUsageLog)
+                                                   │  6. add an AI_ACTION entry to the timeline
+```
+
+The browser hook `useAgentTask()` (`src/hooks/use-agent-task.ts`) reads the stream and shows the
+progress lines live. Follow-up drafting and reply classification use the non-streaming call
+(`callAgent()` in `src/lib/ai/agents-client.ts`).
+
+**Keys are never stored by the AI service.** The web app decrypts them per request and passes
+them along; inside the AI service they live only in memory for that run and are deliberately
+kept out of the LangGraph state that gets saved to Postgres.
+
+### 6.2 The LangGraph graph
+
+`apps/agents/app/graph.py` — one graph, routed by task:
+
+```
+START ─┬─ research ──────────────────────────▶ research_node ─────────────────▶ END
+       ├─ audit ─────────────────────────────▶ audit_node ────────────────────▶ END
+       ├─ scripts ─▶ (research_node if no     ─▶ script_writer_node ─▶ human_review ─▶ END
+       │             research yet & has website)
+       ├─ followup ──────────────────────────▶ followup_node ────▶ human_review ─▶ END
+       └─ classify ──────────────────────────▶ reply_classifier_node ─▶ human_review ─▶ END
+```
+
+- **Shared state:** task, request, lead, research, audit, scripts, next_action, classification,
+  result, usage (accumulated), warnings.
+- **human_review** is a LangGraph `interrupt`: every draft stops and waits. The run is
+  checkpointed in Postgres (schema `langgraph`, separate from the app tables) and can be resumed
+  via `POST /review/{thread_id}`. In practice the review *is* you reading the draft in LeadFlow
+  and choosing whether to send it.
+- **Progress** is emitted from inside nodes with LangGraph's stream writer and forwarded as SSE.
+
+### 6.3 Models, fallback and errors
+
+`apps/agents/app/llm.py`:
+- `get_llm(provider, model, temperature, api_key)` builds a LangChain chat model for OpenAI
+  (`langchain-openai`), Gemini (`langchain-google-genai`) or Claude (`langchain-anthropic`).
+- Every agent asks for **structured output** (a Pydantic model in `schemas.py`), so results are
+  always well-formed JSON — never free text that needs parsing.
+- `LangChainRunner.structured()` tries providers **in order**. If one fails (bad key, no credit,
+  rate limit, timeout, wrong model name, malformed answer) it records the failed attempt and
+  tries the next. Errors are translated into plain English, e.g. *"Your OpenAI key is invalid.
+  Check Settings → AI providers."*
+- Each successful or failed call returns a usage entry (tokens, estimated cost from
+  `pricing.py`), which the web app saves to `AiUsageLog`.
+
+**Which model runs which agent** (Settings → AI providers): a default provider + model, optional
+per-agent overrides (e.g. a cheap model for the reply classifier), and every other saved key as
+automatic fallback. Keys whose last test failed are tried last.
+
+### 6.4 The five agents
+
+| Agent | Input | What it does | Output |
+|---|---|---|---|
+| **Research** | lead + website | Fetches the homepage and up to 2 "about/services" pages, extracts readable text (trafilatura / BeautifulSoup), LLM summarizes — facts only | summary, services, audience, location, brand tone, personalization hooks |
+| **Audit** | lead website | See §6.6 — free checks + Lighthouse, then the LLM rewrites findings in plain English (optional) | ranked problems, summary, outreach hook, severity, scores |
+| **Script writer** | lead, profile, research, audit, tone, language | One LLM call per requested kind, run in parallel | Loom script (timestamped sections), call script (6+ objections, voicemail), cold email + 3–4 follow-ups (subject options), Instagram/LinkedIn/Facebook DMs |
+| **Follow-up** | lead, recent history, step info | Reads the last 12 interactions plus the 5 most relevant older ones (semantic search, §6.7); decides the best next action | action (email/call/loom/dm/wait/stop), reason, subject, body |
+| **Reply classifier** | pasted reply + history | Classifies the reply and drafts an answer | label, confidence, summary, remind-in-days, suggested subject/response |
+
+Prompts are plain Markdown files in `apps/agents/prompts/` — edit them and restart the service.
+Tone (friendly / professional / direct) and language (English / Urdu / Roman Urdu) are appended
+as rules.
+
+### 6.5 Keeping AI costs low
+
+- **Buttons that spend AI credit show an "AI" badge.** Templates, audits without a key, scoring,
+  analytics and everything else are free.
+- **Caching** (`src/lib/ai/run.ts`): research is reused for 30 days, an audit for 7 days, and an
+  identical script request (same lead data, research, audit, profile, tone, language, kinds —
+  hashed into `Script.inputHash`) returns the saved scripts instead of calling AI. "Refresh" /
+  "Re-run" / "Regenerate anyway" bypass the cache.
+- Prompts are compact: lead, research and audit are condensed into short context blocks
+  (`app/context.py`); history is trimmed to a character budget.
+- **Budget:** set a monthly budget in Settings. Spend is summed from `AiUsageLog`; when it's
+  exceeded you get a one-time notification per month and a warning on AI runs. It's a soft limit —
+  AI keeps working.
+
+### 6.6 Website audit (free)
+
+`apps/agents/app/audit/`:
+
+1. **Fetch** the homepage safely (`fetch.py`: SSRF guard, manual redirects, 5 MB cap).
+2. **On-page checks** (`checks.py → analyze_html`): title & length, meta description, H1/H2
+   structure and skipped heading levels, canonical, noindex (meta or header), mobile viewport,
+   `lang`, images missing alt text, Open Graph tags, schema.org markup (JSON-LD/microdata),
+   favicon, word count, social links found on the site.
+3. **Site checks, in parallel:** HTTPS and http→https redirect / SSL errors, robots.txt (and
+   whether it blocks everything), sitemap.xml, **broken links** (up to 50, HEAD then GET; bot
+   blocks like 403/429 are not counted as broken), **image sizes** (flags >300 KB), and whether
+   the lead's **social profiles** load.
+4. **Lighthouse** (`lighthouse.py`): the free Lighthouse CLI runs headless Chrome twice
+   (mobile, desktop) in a worker thread; only scores, key metrics (LCP, FCP, TBT, CLS, speed
+   index), top speed opportunities and failed SEO audits are kept.
+5. **Rule-based problems** (`rules.py`): turns the findings into a ranked list (high / medium /
+   low impact) with a fix for each, plus a **severity score 0–100** (more problems = bigger
+   opportunity). This works with **no AI key at all**.
+6. **AI rewrite (optional):** if a key is set, the audit agent rewrites the problems in plain,
+   jargon-free English, re-ranks them by business impact and writes a one-sentence outreach
+   **hook**.
+
+The web app saves everything to the `Audit` table, fills the lead's empty "Problem found" with
+the top 3 problems, shows it on the **Audit tab** (score rings, hook with copy, problems,
+details), and can export it as a **PDF** (`/api/leads/{id}/audit/pdf`, built with
+@react-pdf/renderer) to attach to your own emails.
+
+### 6.7 Embeddings and memory
+
+`apps/agents/app/embeddings.py`:
+- Uses **fastembed** with `BAAI/bge-small-en-v1.5` (free, local, CPU, 384 dimensions; ~130 MB
+  downloaded on first use).
+- Each interaction's text is embedded and stored in `Interaction.embedding` (a pgvector column
+  with an HNSW cosine index).
+- The follow-up agent embeds a query (the lead's latest reply, or the step instruction / problem)
+  and retrieves the most similar past messages, so long histories still fit in a small prompt.
+
+---
+
+## 7. Scripts and templates
+
+**Scripts tab** (`src/components/ai/scripts-panel.tsx`):
+- **Generate (AI):** pick kinds (email sequence, Loom, call, DMs), tone, language and optional
+  instructions. If the lead has a website but no research yet, research runs first automatically.
+- Every generation is saved as a **new version** per kind (and per position in an email
+  sequence). Switch versions, **edit** (save as a new version or overwrite), **copy**, **mark as
+  used**, delete a version.
+- **Send…** on email and DM scripts opens the composer (§8.3); for DMs, **Open profile** links to
+  the lead's social page.
+
+**Templates** (`/templates`, `src/lib/templates.ts`):
+- Reusable text with variables: `{first_name}`, `{name}`, `{company}`, `{website}`, `{problem}`,
+  `{hook}`, `{niche}`, `{city}`, `{my_name}`, `{my_business}`, `{booking_link}`.
+- `fillTemplate()` replaces them with the lead's values. Missing values get friendly fallbacks
+  ("there", "your business", …) and are listed so you can check the wording. `{problem}` takes
+  the first sentence of "Problem found", lower-cased to read mid-sentence (acronyms like HTTP or
+  SEO are kept).
+- **Free** — no AI. Use a template on any lead from the Scripts tab, or attach templates to
+  sequence steps.
+
+---
+
+## 8. Follow-ups: sequences, Today, sending, replies
+
+### 8.1 Sequences
+
+**Builder** (`/sequences/new`, `/sequences/{id}`): a sequence is an ordered list of steps. Each
+step has:
+- **Day** (days after the lead is added, e.g. 0, 3, 5, 7, 14)
+- **Channel**: email, Loom, call or DM
+- **Draft with**: a **template** (free; optionally a **B template** for an A/B test) or the
+  **AI follow-up agent** (with optional guidance)
+
+New sequences start from the plan in the brief: Day 0 email → Day 3 follow-up → Day 5 Loom →
+Day 7 call → Day 14 breakup email.
+
+**Enrolling:** from the leads table (select → **Add to sequence**) or a lead's page.
+`enrollLeads()` (`src/lib/sequences/engine.ts`) skips leads already in the sequence and anyone
+on the do-not-contact list, creates a `SequenceEnrollment`, and sets the first step's due time.
+
+### 8.2 Scheduling rules
+
+All in `src/lib/sequences/schedule.ts` (pure, unit-tested), using **your timezone** and
+**working hours/days** from Settings:
+- A step is due `dayOffset` calendar days after enrollment, at the start of your working day
+  (day 0 = right away if you're inside working hours).
+- Anything that would land outside working hours/days moves to the next working start
+  (e.g. Saturday evening → Monday 09:00 if you don't work Sundays).
+- After you complete a step, the next one is never scheduled sooner than 1 day later.
+- **A/B split:** `pickVariant()` hashes enrollment + step, so each lead always gets the same
+  variant and leads split ~50/50.
+
+### 8.3 The worker turns due steps into tasks
+
+`apps/web/worker/` runs these BullMQ jobs (Redis-backed, survive restarts):
+
+| Job | When | What it does |
+|---|---|---|
+| `sequence-tick` | every 5 min (and at startup) | `createDueTasks()`: for each active enrollment whose step is due and has no open task, creates a **Task**. Template steps get their **filled draft immediately**. AI steps are queued as `ai-draft`. |
+| `ai-draft` | on demand | calls the follow-up agent with the lead's history and stores the draft on the task (retries twice), then notifies "Draft ready". |
+| `minute-tick` | every minute | wakes snoozed tasks, sends **meeting reminders** (30 min before), sends **"follow-ups due"** alerts once per task, and sends the **morning digest** at your chosen time. |
+| `rescore` | every 6 h (and at startup) | recalculates every lead's score. |
+| `backup` | 03:00 daily (your TZ) | `pg_dump` → gzip → `BACKUP_DIR`, keeping the newest `BACKUP_KEEP` (14). |
+
+While a task is waiting for you, the enrollment's `nextRunAt` is cleared, so the same step is
+never created twice.
+
+### 8.4 Today view and the manual email workflow
+
+**Today** (`src/app/(app)/page.tsx` + `today-board.tsx`) is the home page:
+- Stats: due today, overdue, AI drafts ready, **emails sent today vs your daily soft limit**,
+  meetings.
+- Meetings for today/tomorrow, **Overdue** tasks, then today's tasks grouped as **Emails to
+  send**, **Calls to make**, **Looms to record**, **DMs to send**, **Reminders**; plus the next 3
+  days.
+- Each task shows its draft status (template ready / AI draft ready / suggested reply / AI
+  drafting / draft failed) and offers: **Open**, **Draft with AI**, **Snooze** (1 day, 3 days,
+  1 week), **Reschedule** (pick a date), **Skip this step**, **Mark done**.
+
+**Open → the composer** (`src/components/outreach/composer.tsx`):
+1. Shows the recipient, the draft subject(s) and body, and the **sent today: x / limit** counter.
+2. Optional **signature** and **opt-out line** are appended once (Settings → Outreach).
+3. **Copy subject**, **Copy body**, **Open in Gmail** (a prefilled
+   `mail.google.com/mail/?view=cm&to=…&su=…&body=…` link), **Open in mail app** (`mailto:`).
+   These are just links — LeadFlow sends nothing.
+4. If the lead is on the **do-not-contact** list, a red warning appears and you must tick
+   "I understand" before logging.
+5. You send it yourself, then click **Mark as sent** → `markSent()` (`tasks/actions.ts`):
+   - saves the **exact text** to the timeline, attributed to the template, sequence step,
+     A/B variant and script;
+   - moves the lead to Contacted, marks the script used, completes the task;
+   - **advances the sequence** and schedules the next step (`advanceEnrollment()`), updating the
+     lead's next follow-up date — or completes the sequence after the last step;
+   - warns if you've passed your daily email limit (to protect your inbox from spam flags).
+
+Calls, Looms and DMs use the same composer: log the call outcome, paste the Loom link, or pick
+the DM platform and open the profile.
+
+### 8.5 When a lead replies
+
+1. On the lead's page click **Paste reply** and paste their message.
+2. Immediately (no AI needed): the reply is saved, the lead moves to **Replied**, and **all their
+   active sequences are paused** with open steps closed — nothing goes out on autopilot.
+3. If an AI key is set, the **reply classifier** runs (`classifyAndApply()` in
+   `src/lib/ai/followup.ts`) and applies `planForReply()` (`src/lib/replies.ts`):
+
+| Classification | Stage | Sequence | Also |
+|---|---|---|---|
+| Interested / Meeting request / Question | Replied | stopped | task "Reply to …" with the suggested answer |
+| Not now | Replied | stopped | reminder task in N days (their date, else 60) + suggested answer |
+| Out of office | — | paused | reminder when they're back (their date, else 7 days) |
+| Not interested | Lost | stopped | polite suggested answer |
+| Unsubscribe | Lost | stopped | email added to **do-not-contact** |
+
+4. A dialog shows the label, summary, actions taken and the suggested reply ready in the
+   composer. The same reply task also appears on Today. You get a notification too.
+
+Paused sequences can be resumed from the lead page or the sequence page; resuming makes the
+current step due at the next working time.
+
+---
+
+## 9. Lead scoring
+
+`src/lib/scoring.ts` (pure, unit-tested) — a free, rule-based score from 0 to 100:
+
+| Part | Max | From |
+|---|---|---|
+| Opportunity | 35 | audit severity × 0.35 (or 10 if you noted a problem without an audit) |
+| Contact data | 20 | email 7, phone 5, website 5, socials up to 3 |
+| Engagement | 30 | replies, answered calls, meetings, positive replies |
+| Niche fit | 15 | niche matches one of your preferred niches (Settings → Profile) |
+
+A firm "no" or unsubscribe caps the score at 10; a won deal is 100. Each score comes with a
+one-line reason, e.g. *"Positive reply (+20), contact data (+18), preferred niche (+15)"*.
+`src/lib/rescore.ts` recalculates after saving/moving a lead, logging activity, Mark as sent,
+reply classification, audits and imports — and the worker rescores everyone every 6 hours.
+Sort or filter the leads table by score.
+
+---
+
+## 10. Notifications
+
+`src/lib/notify.ts` sends every notification through up to three free channels:
+
+| Channel | How |
+|---|---|
+| **In-app** | a `Notification` row; the bell in the header polls every 60 s; `/notifications` lists all |
+| **Browser push** | Web Push with your own VAPID keys (`web-push`). "Enable on this device" registers `public/sw.js` and saves the subscription; expired subscriptions are removed automatically |
+| **Telegram** | the free Bot API with your bot token (encrypted) and chat ID; "Save & send test" verifies them |
+
+Types: follow-up due, overdue, AI draft ready, reply classified, meeting reminder, morning
+digest, AI budget warning. **Per-type preferences** choose which channels each uses
+(Settings → Notifications). **Quiet hours** (Settings → Working hours) silence push and Telegram
+(in-app still records them); the morning digest is sent at the time you pick.
+
+**Morning digest** (`src/lib/digest.ts`): tasks due today by type, overdue count, AI drafts
+ready, today's meetings, and yesterday's touches and replies. Sent once per day (guarded by
+`Settings.digestLastSentOn`), or on demand with "Send one now".
+
+---
+
+## 11. Insights, safety lists and your data
+
+- **Analytics** (`/analytics`, `src/lib/analytics.ts`): leads added, touches sent, reply rate,
+  positive reply rate, won revenue; pipeline funnel, leads per week, touches per week by channel,
+  AI cost per month; reply-rate tables by channel, niche, template, sequence and A/B variant.
+  **Reply rate** = contacted leads who wrote back after your first touch in that group (per lead,
+  not per message). Time range: 30 days / 90 days / 12 months / all time.
+- **AI usage** (`/ai-usage`): this month's spend vs budget, calls and tokens, daily cost, cost by
+  agent and by model, recent calls (including failed attempts).
+- **Do-not-contact** (Settings): paste emails, whole domains or phone numbers. Matching leads
+  are listed, are skipped when enrolling, and trigger a warning before logging a message.
+  Unsubscribes are added automatically.
+- **Backups** (Settings → Backup & export): nightly `pg_dump` (uses a local `pg_dump` if
+  installed, otherwise the one inside the Postgres container), newest 14 kept, **Back up now**
+  button. Restore with
+  `gunzip -c backups/<file>.sql.gz | docker compose exec -T postgres psql -U leadflow -d leadflow`.
+- **Export all data** (`/api/export-all`): everything as one JSON file — never includes password
+  hashes, API keys or bot tokens. Leads alone can be exported as CSV.
+
+---
+
+## 12. Where the logic lives (`apps/web/src/lib`)
+
+| File | Responsibility |
+|---|---|
+| `crypto.ts` | AES-256-GCM encrypt/decrypt for secrets |
+| `session.ts`, `settings.ts` | current user, settings loading |
+| `time.ts` | timezone conversion and formatting |
+| `leads/fields.ts`, `normalize.ts`, `import.ts`, `parse-file.ts` | import mapping, validation, duplicates, merge, CSV |
+| `leads/query.ts`, `service.ts`, `export.ts`, `schemas.ts` | list filters, stage changes, timeline writes, exports, form validation |
+| `templates.ts` | `{variable}` filling |
+| `ai/agents-client.ts`, `providers.ts`, `run.ts`, `usage.ts`, `followup.ts` | calling the AI service, provider order + key decryption, caching + saving results, cost logging, follow-up drafts + reply handling |
+| `sequences/schedule.ts`, `engine.ts` | scheduling rules; enroll, create tasks, advance, pause/stop, do-not-contact matching |
+| `replies.ts` | what each reply type triggers |
+| `outreach.ts`, `email-compose.ts` | send counter, do-not-contact check, signature/opt-out, Gmail/mailto links |
+| `notify.ts`, `digest.ts` | notification channels, morning digest |
+| `scoring.ts`, `rescore.ts` | lead score |
+| `analytics.ts` | reply-rate math, weekly buckets |
+| `backup.ts`, `audit-pdf.tsx` | backups, audit PDF |
+
+---
+
+## 13. The database at a glance
+
+Defined in `packages/db/prisma/schema.prisma`. Every user-owned table carries `userId`, and
+every table has `createdAt` / `updatedAt`.
+
+| Group | Tables |
+|---|---|
+| Account | `User`, `Settings`, `ApiKey` (encrypted) |
+| Leads | `Lead` (soft delete, score, research, custom values), `LeadSocial`, `Tag`, `LeadTag`, `CustomField`, `PipelineStage` |
+| History | `Interaction` (timeline + `vector(384)` embedding), `Meeting`, `Deal` |
+| AI output | `Script` (versions, input hash), `Audit` |
+| Outreach | `Template`, `Sequence`, `SequenceStep` (A/B), `SequenceEnrollment`, `Task` (drafts) |
+| Notifications | `Notification`, `NotificationPreference`, `PushSubscription` |
+| Safety & ops | `DoNotContact`, `ImportJob`, `ImportMappingPreset`, `AiUsageLog` |
+
+LangGraph keeps its own checkpoint tables in the separate `langgraph` schema.
+
+---
+
+## 14. One lead, start to finish
+
+1. **Import** a CSV → "Fresh Bites Cafe" is created, phone normalized, Instagram link saved,
+   tagged "hot", scored.
+2. **Audit website** → free checks + Lighthouse find "slow on phones" and "no meta description";
+   AI writes a hook; "Problem found" is filled; score goes up.
+3. **Generate scripts** → research runs first, then a cold email + 3 follow-ups, a Loom script and
+   an Instagram DM are saved as version 1.
+4. **Add to sequence** "Cold outreach — 14 days" → step 1 is due now.
+5. The **worker** creates the step-1 task with the filled draft; a **due** notification reaches
+   your phone via Telegram.
+6. On **Today**: Open → Open in Gmail → you send it → **Mark as sent** → logged with template and
+   variant, lead moves to Contacted, step 2 scheduled for day 3 at 09:00.
+7. Day 5 is an **AI step** → the worker asks the follow-up agent, which reads the history and
+   drafts Loom talking points; you get "Draft ready".
+8. The owner replies "Busy until Eid, ask me later" → you **Paste reply** → sequence paused →
+   classified **Not now** → reminder in 45 days + a friendly suggested answer on Today.
+9. 45 days later the **reminder** fires; you reconnect, book a call (**Meeting** → Call Booked,
+   reminder 30 min before), win the deal (stage **Won**, deal value) → **Analytics** shows the
+   revenue and which template and channel worked.
+10. Every night the database is **backed up**; the AI cost of all of this shows on **AI usage**.
+
+---
+
+## 15. Running, testing, deploying
+
+| Task | Command |
+|---|---|
+| Databases only | `docker compose up -d postgres redis` |
+| Web / AI service / worker (dev) | `npm run dev` · `npm run agents` · `npm run worker` |
+| First-time Python setup | `npm run agents:setup` |
+| Migrations / seed | `npm run db:deploy` · `npm run db:seed` |
+| Checks | `npm run lint` · `npm run typecheck` · `npm test` (Vitest + pytest with fake LLMs — costs nothing) |
+| Full stack in Docker | `docker compose up -d --build` |
+| VPS with HTTPS | `docker compose -f docker-compose.yml -f docker-compose.prod.yml up -d --build` (set `DOMAIN`) |
+
+GitHub Actions (`.github/workflows/ci.yml`) runs lint, typecheck and tests for the web app and
+ruff + pytest for the AI service on every push and pull request.

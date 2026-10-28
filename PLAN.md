@@ -1,0 +1,176 @@
+# LeadFlow — Build Plan
+
+AI outreach CRM for a freelance SEO / web developer. Self-hosted, free/open-source everywhere
+except the AI model APIs (user's own OpenAI / Gemini / Anthropic keys).
+
+## Hard rules
+
+1. **LeadFlow never sends email.** No Gmail API, SMTP, Resend, etc. It writes drafts; the user sends
+   them from their own mailbox (copy / Gmail compose URL / `mailto:`) and clicks **Mark as sent**.
+   Replies are pasted in by hand.
+2. **No paid services.** Only OSS libraries + self-hosted Postgres/Redis. Notifications go through
+   in-app, Web Push (self-generated VAPID) and a free Telegram bot.
+
+---
+
+## Architecture
+
+```
+┌──────────────┐  HTTPS (Caddy on VPS)  ┌────────────────────────────┐
+│   Browser    │ ─────────────────────▶ │ apps/web  (Next.js 16)     │
+│  (PWA/Push)  │ ◀── SSE progress ───── │  App Router, Server Actions│
+└──────────────┘                        │  Auth.js (credentials)     │
+                                        │  /api/* route handlers     │
+                                        └──────┬──────────┬──────────┘
+                              Prisma (pg)      │          │ REST + SSE, X-Internal-Secret
+                                               ▼          ▼
+┌──────────────────────┐   ┌─────────────────────┐   ┌──────────────────────────────┐
+│ Postgres 17+pgvector │◀──│ apps/web worker     │   │ apps/agents (FastAPI)        │
+│  app data, vectors,  │   │ BullMQ consumers:   │──▶│  LangGraph graph + PG ckpt   │
+│  LangGraph ckpts     │   │  sequence tick,     │   │  get_llm() factory+fallback  │
+└──────────────────────┘   │  reminders, digest, │   │  fastembed (bge-small, 384d) │
+           ▲               │  push / telegram    │   │  audit: bs4 + Lighthouse CLI │
+           │               └─────────┬───────────┘   └──────────────────────────────┘
+           │                         ▼
+           │                   ┌──────────┐
+           └───────────────────│  Redis   │ (BullMQ queues, AI result cache)
+                               └──────────┘
+```
+
+- **Monorepo** (npm workspaces): `apps/web`, `packages/db`. `apps/agents` is a separate Python
+  project (uv/pip) in the same repo.
+- **Web ↔ agents:** Next.js server code calls `AGENTS_URL` with header `X-Internal-Secret`. The agents
+  service is never exposed publicly. Decrypted API keys are passed per request from web → agents over
+  the internal network only (agents does not store keys).
+- **Worker:** same codebase as web (`apps/web/worker/*.ts`), started as a second container with
+  `npm run worker`. Repeatable BullMQ jobs: `sequence-tick` (every 5 min), `reminders` (every minute),
+  `daily-digest` (per user, cron in the user's timezone), `backup` (daily).
+- **Secrets:** AI keys + Telegram token encrypted with AES-256-GCM (`ENCRYPTION_KEY`, 32 bytes,
+  base64). Browser only ever sees masked values (`sk-...abcd`).
+- **AI cost control:** Redis/DB cache keyed by (agent, lead, input hash); results persisted
+  (Audit, Script rows) and reused; "uses AI" badge on every button that calls an LLM; every call
+  logged to `AiUsageLog` with tokens + estimated cost; optional monthly budget warning.
+
+### Tech choices
+
+| Area | Choice |
+|---|---|
+| Web | Next.js 16 (App Router, TS), Tailwind CSS 4, shadcn/ui, TanStack Table, RHF + Zod, dnd-kit, Recharts, next-themes |
+| Auth | Auth.js (next-auth v5) credentials provider, bcrypt hashes, JWT session cookie, built-in CSRF |
+| DB | PostgreSQL 17 + pgvector, Prisma 7 (`@prisma/adapter-pg`) |
+| Jobs | BullMQ + Redis 7 |
+| Agents | Python 3.12, FastAPI, LangGraph (+ `langgraph-checkpoint-postgres`), LangChain (`langchain-openai`, `langchain-google-genai`, `langchain-anthropic`), fastembed |
+| Audit | httpx, BeautifulSoup, trafilatura, Lighthouse CLI + Chromium (in agents image) |
+| PDF | `@react-pdf/renderer` (audit export) |
+| Import | papaparse (CSV), SheetJS `xlsx` community build (XLSX), libphonenumber-js |
+| Notify | `web-push` (VAPID), Telegram Bot HTTP API |
+| Tests | Vitest (web), pytest + fake LLMs (agents) |
+| CI | GitHub Actions: lint, typecheck, test |
+| Deploy | Dockerfiles + docker-compose; Caddy for HTTPS on a VPS |
+
+---
+
+## Database schema (Prisma, summary)
+
+All tables: `id cuid`, `createdAt`, `updatedAt`. Single owner today, but every row carries `userId`
+so team members can be added later.
+
+| Model | Key fields |
+|---|---|
+| User | email (unique), passwordHash, name, role |
+| Settings | userId (1:1), profile (myName, signature, services, portfolioLinks, pastResults), bookingLink, dailyEmailLimit, timezone (Asia/Karachi), workingHours, defaultCountry (PK), defaultProvider/model, agentOverrides (json), monthlyBudgetUsd, optOutFooterEnabled/Text, preferredNiches[], telegramChatId, telegramTokenEnc, digestTime, quietHours |
+| ApiKey | userId, provider (OPENAI/GEMINI/ANTHROPIC, unique per user), ciphertext, iv, tag, last4, lastTestedAt, lastTestOk |
+| PipelineStage | userId, name, key, order, color, isWon, isLost |
+| Lead | userId, name, firstName, company, email, phone, website, websiteDomain, country, city, niche, source, notes, problemFound, score, scoreReason, dealValue, stageId, nextFollowUpAt, lastContactedAt, customValues (json), deletedAt (soft delete) — indexes on (userId, stageId), email, phone, websiteDomain, nextFollowUpAt, score |
+| LeadSocial | leadId, platform (INSTAGRAM/FACEBOOK/LINKEDIN/X/TIKTOK/YOUTUBE/OTHER), url, resolves (bool?), checkedAt |
+| CustomField | userId, key, label, type (TEXT/NUMBER/DATE/URL/SELECT), options |
+| Tag / LeadTag | userId, name, color / leadId+tagId (PK) |
+| Interaction | leadId, type (EMAIL/CALL/LOOM/DM/NOTE/STAGE_CHANGE/AI_ACTION/MEETING), direction (IN/OUT/NONE), channel/platform, subject, body, outcome, url, scriptId, templateId, sequenceStepId, classification, occurredAt, `embedding vector(384)` |
+| Script | leadId, kind (LOOM/CALL/COLD_EMAIL/FOLLOWUP_EMAIL/DM_INSTAGRAM/DM_LINKEDIN/DM_FACEBOOK), version, tone, language, title, content (json: subjects[], body, sections), provider, model, usedAt |
+| Template | userId, name, kind, channel, subject, body (with `{vars}`), isActive |
+| Sequence / SequenceStep | name, isActive / order, dayOffset, channel, mode (TEMPLATE/AI), templateId, variantB templateId (A/B) |
+| SequenceEnrollment | leadId, sequenceId, status (ACTIVE/PAUSED/COMPLETED/STOPPED), currentStep, nextRunAt, pausedReason |
+| Task | userId, leadId, enrollmentId, stepId, type (EMAIL/CALL/LOOM/DM/FOLLOWUP/REMINDER/MEETING), title, dueAt, status (OPEN/DONE/SKIPPED/SNOOZED), draft (json), variant |
+| Audit | leadId, url, status, raw (json), lighthouseMobile/Desktop (json), problems (json ranked), hook, summary, severity score |
+| Notification / NotificationPreference | userId, type, title, body, link, readAt / type, inApp, push, telegram |
+| PushSubscription | userId, endpoint, p256dh, auth |
+| DoNotContact | userId, value (email/domain/phone), kind, reason |
+| ImportJob / ImportMappingPreset | file name, status, counts, errors (json) / name, mapping (json) |
+| AiUsageLog | userId, agent, provider, model, inputTokens, outputTokens, costUsd, leadId, ok, error |
+| Deal | leadId, title, value, currency, status (OPEN/WON/LOST), closedAt |
+| Meeting | leadId, startsAt, durationMin, location/link, notes, reminderSentAt |
+
+LangGraph checkpoint tables live in the same Postgres (separate schema `langgraph`).
+
+---
+
+## Agent graph (`apps/agents`)
+
+State: `lead, history, audit, research, scripts, request, next_action, reply, classification`.
+
+Nodes: `research_node` → `audit_node` → `script_writer_node`; `followup_node` (RAG over pgvector
+history); `reply_classifier_node`; `human_review` (LangGraph `interrupt`). Every node returns a
+Pydantic model. Entry routing by `request.task`. Endpoints `POST /research | /audit | /scripts |
+/followup | /classify` (+ `?stream=1` SSE), `/embed`, `/health`. Prompts in `apps/agents/prompts/*.md`.
+
+---
+
+## Feature checklist
+
+### Phase 1 — Foundation
+- [x] Monorepo (npm workspaces), root scripts, `.editorconfig`, `.gitignore`
+- [x] `docker-compose.yml` — postgres (pgvector), redis, web, worker, agents (app Dockerfiles land in Phase 5)
+- [x] `.env.example` documenting every variable
+- [x] Prisma schema (all models above) + pgvector extension migration
+- [x] Seed: owner user, default stages, settings, 20 realistic sample leads
+- [x] Auth.js credentials login, first-run owner setup page, route protection
+- [x] App shell: sidebar nav, mobile nav, dark mode, toasts
+- [x] Settings: Profile, AI Providers (encrypted keys, masked, test connection, default provider/model, per-agent overrides), Outreach (daily limit, opt-out footer, booking link), Working hours/timezone
+- [x] AES-256-GCM crypto util + unit tests
+
+### Phase 2 — Leads
+- [x] CSV/XLSX upload → preview → column mapping (incl. custom fields) → presets
+- [x] Validation: email, URL, phone (libphonenumber, configurable default country)
+- [x] Duplicate detection (email, phone, domain) with Skip / Merge / Create
+- [x] Import summary + error CSV download
+- [x] Manual add / edit lead, export CSV
+- [x] Leads table: search, filters, sort, bulk tag/stage/delete/export (bulk “add to sequence” ships with sequences in Phase 4)
+- [x] Kanban pipeline (dnd-kit), editable stages
+- [x] Lead profile: contact & socials, problem found, tabs Overview/Timeline/Scripts/Audit/Tasks
+- [x] Unified timeline + quick-log buttons + keyboard shortcut
+- [x] Tags & custom fields management
+
+### Phase 3 — AI
+- [x] FastAPI service, shared-secret auth, health
+- [x] `get_llm()` factory with provider fallback + usage/cost callback
+- [x] Local embeddings (fastembed) + pgvector storage
+- [x] research_node, audit_node (bs4 checks + Lighthouse mobile/desktop + links/images/socials)
+- [x] script_writer_node (Loom, call, cold email + follow-ups, DMs; tone & language)
+- [x] LangGraph Postgres checkpointer + human_review interrupt
+- [x] SSE progress → UI
+- [x] Scripts UI: generate, edit, versions, copy, mark used
+- [x] Template library with variable fill (no AI)
+- [x] Audit tab + PDF export
+
+### Phase 4 — Follow-ups & manual email
+- [x] Sequences builder (multi-step, multi-channel, A/B)
+- [x] Bulk enroll; auto-pause on reply
+- [x] BullMQ scheduler + worker
+- [x] followup_node drafts next message/action
+- [x] Copy subject/body, Open in Gmail, Open in mail app, Mark as sent
+- [x] Daily send counter + soft-limit warning; do-not-contact warning
+- [x] Paste reply → reply classifier → stage/sequence updates, remind-later, suggested response
+- [x] Snooze / skip / reschedule
+- [x] Today view (home)
+- [x] Notifications: in-app center, Web Push, Telegram + morning digest, preferences, quiet hours
+
+### Phase 5 — Insights & polish
+- [x] Rule-based lead scoring + explanation
+- [x] Analytics dashboard (funnel, weekly adds, activity, reply rates by template/sequence/channel/niche, A/B, revenue, AI cost)
+- [x] AI Usage page + monthly budget warning
+- [x] Meetings: log, timeline, Today, reminder
+- [x] Do-not-contact management
+- [x] Backups (pg_dump, keep 14) + Export all data
+- [x] Tests: import, dedupe, scheduler, scoring, crypto; agents API tests with fake LLMs
+- [x] GitHub Actions CI
+- [x] Dockerfiles, Caddy example, README (Windows + Linux VPS)

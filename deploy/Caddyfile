@@ -1,0 +1,6 @@
+# Free automatic HTTPS (Let's Encrypt) in front of LeadFlow.
+# Set DOMAIN in .env (e.g. crm.yourdomain.com) and point its DNS A record at your VPS.
+{$DOMAIN} {
+	encode zstd gzip
+	reverse_proxy web:3000
+}

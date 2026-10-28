@@ -1,0 +1,36 @@
+{
+  "name": "leadflow",
+  "private": true,
+  "workspaces": [
+    "apps/web",
+    "packages/db"
+  ],
+  "engines": {
+    "node": ">=22.12"
+  },
+  "scripts": {
+    "dev": "npm run dev -w @leadflow/web",
+    "worker": "npm run worker -w @leadflow/web",
+    "build": "npm run db:generate && npm run build -w @leadflow/web",
+    "lint": "npm run lint -w @leadflow/web",
+    "typecheck": "npm run typecheck --workspaces --if-present",
+    "test": "npm run test --workspaces --if-present && npm run agents:test",
+    "db:generate": "npm run generate -w @leadflow/db",
+    "db:migrate": "npm run migrate -w @leadflow/db",
+    "db:deploy": "npm run deploy -w @leadflow/db",
+    "db:seed": "npm run seed -w @leadflow/db",
+    "db:studio": "npm run studio -w @leadflow/db",
+    "services:up": "docker compose up -d postgres redis",
+    "services:down": "docker compose down",
+    "agents": "node scripts/agents.mjs dev",
+    "agents:setup": "node scripts/agents.mjs setup",
+    "agents:test": "node scripts/agents.mjs test"
+  },
+  "allowScripts": {
+    "@prisma/engines@7.10.1": true,
+    "esbuild@0.28.2": true,
+    "prisma@7.10.1": true,
+    "unrs-resolver@1.12.2": true,
+    "msgpackr-extract": false
+  }
+}

@@ -1,0 +1,201 @@
+# LeadFlow
+
+An outreach CRM for freelance SEO & web developers: import leads, audit their websites, generate
+personalized Loom / call / email / DM scripts with AI, run multi-step follow-up sequences, and never
+miss a follow-up.
+
+**Two rules it is built around**
+
+1. **LeadFlow never sends email (or anything else).** It writes the message; you send it from your own
+   inbox (Copy · Open in Gmail · Open in mail app), then click **Mark as sent**. Replies are pasted in.
+2. **Everything is free and self-hosted** — except the AI calls, which use *your own* OpenAI / Gemini /
+   Claude API keys. No paid SaaS, no subscriptions.
+
+---
+
+## What's inside
+
+| Area | Features |
+|---|---|
+| Leads | CSV/XLSX import with column mapping & presets, validation (email, URL, phone via libphonenumber), duplicate detection (email/phone/domain → skip / merge / create), error CSV, table with search/filters/bulk actions, Kanban pipeline, tags, custom fields, CSV export |
+| Lead page | Contact & socials, unified timeline, quick-log (email sent, paste reply, call, DM, Loom, meeting, note — press **L**), research, audit, scripts, tasks |
+| AI (your keys) | Website research, website audit summary, scripts (Loom, cold call with objections, cold email + 3–4 follow-ups, Instagram/LinkedIn/Facebook DMs) in English, Urdu or Roman Urdu, follow-up drafts from conversation history, reply classification. Automatic provider fallback, per-agent model routing, caching, cost tracking & monthly budget |
+| Free audit | On-page SEO checks, HTTPS, sitemap/robots, broken links, image sizes, social links, **local Lighthouse** (mobile + desktop), rule-based problem list & score, PDF export |
+| Follow-ups | Sequences (multi-step, multi-channel, template or AI, A/B variants), working-hours scheduling, auto-pause on reply, Today view, snooze/skip/reschedule, daily send counter, do-not-contact list |
+| Notifications | In-app, browser push (self-generated VAPID keys), Telegram bot alerts + morning digest, quiet hours |
+| Insights | Rule-based lead score (0–100 with a one-line reason), analytics (funnel, weekly activity, reply rates by channel/template/sequence/niche, A/B, revenue), AI usage & cost page |
+| Ops | Nightly `pg_dump` backups (keeps 14), "Export all data" (JSON), Docker Compose, Caddy HTTPS, GitHub Actions CI |
+
+**Stack:** Next.js 16 (App Router, TypeScript, Tailwind, shadcn-style UI on Radix), Auth.js, Prisma 7 +
+PostgreSQL 17 + pgvector, BullMQ + Redis, Python 3.12 FastAPI + LangGraph + LangChain, fastembed (local
+embeddings), Lighthouse + Chromium.
+
+```
+apps/web       Next.js app + background worker (worker/)
+apps/agents    Python AI service (FastAPI + LangGraph); prompts in apps/agents/prompts/*.md
+packages/db    Prisma schema, migrations, seed
+deploy/        Caddyfile for HTTPS on a VPS
+```
+
+See [PLAN.md](PLAN.md) for the architecture diagram and database schema.
+
+---
+
+## Option A — Run everything with Docker (simplest)
+
+Needs only [Docker Desktop](https://www.docker.com/products/docker-desktop/) (Windows/macOS) or Docker
+Engine (Linux).
+
+```bash
+git clone <your repo> leadflow && cd leadflow
+cp .env.example .env          # Windows PowerShell: copy .env.example .env
+```
+
+Edit `.env` and fill in the blanks:
+
+| Variable | How to generate |
+|---|---|
+| `POSTGRES_PASSWORD` | any long random string (also update it inside `DATABASE_URL`) |
+| `AUTH_SECRET`, `ENCRYPTION_KEY` | `node -e "console.log(require('crypto').randomBytes(32).toString('base64'))"` (run twice) |
+| `AGENTS_INTERNAL_SECRET` | any long random string |
+| `VAPID_PUBLIC_KEY`, `VAPID_PRIVATE_KEY` | `npx web-push generate-vapid-keys` (optional — only for browser push) |
+
+> ⚠️ Keep `ENCRYPTION_KEY` safe. If it changes, saved API keys can't be decrypted (you'd re-enter them).
+
+```bash
+docker compose up -d --build
+```
+
+Open <http://localhost:3000>, create your owner account, and you're in. The first build takes a while
+(it installs Chromium for Lighthouse). Migrations run automatically when the web container starts.
+
+Load the 20 sample leads (optional):
+
+```bash
+docker compose exec web npm run db:seed
+```
+
+---
+
+## Option B — Local development on Windows (Docker Desktop for the databases)
+
+Requirements: **Node.js 22+**, **Python 3.11+**, **Docker Desktop**, and Google Chrome (Lighthouse uses it).
+
+```powershell
+copy .env.example .env               # then fill it in (see the table above)
+npm install                          # if npm asks to approve install scripts: npm approve-scripts --allow-scripts-pending
+docker compose up -d postgres redis  # Postgres + pgvector and Redis
+npm run db:generate
+npm run db:deploy                    # create the tables
+npm run db:seed                      # optional: owner account + 20 sample leads (uses SEED_OWNER_* from .env)
+npm run agents:setup                 # Python venv + dependencies + local Lighthouse (one time)
+```
+
+Then run these in **three terminals**:
+
+```powershell
+npm run dev       # web app      → http://localhost:3000
+npm run agents    # AI service   → http://127.0.0.1:8000/health
+npm run worker    # scheduler: sequences, reminders, digest, backups
+```
+
+> Use `127.0.0.1` (not `localhost`) in `DATABASE_URL`, `REDIS_URL` and `AGENTS_URL` on Windows — `localhost`
+> tries IPv6 first and the Python database driver stalls ~10 s on every connection.
+
+---
+
+## Option C — Linux VPS with free HTTPS
+
+1. Get a small VPS (2 GB RAM is enough; 4 GB if you run many Lighthouse audits) with Docker installed.
+2. Point a DNS **A record** (e.g. `crm.yourdomain.com`) at the VPS's IP.
+3. On the server:
+
+```bash
+git clone <your repo> leadflow && cd leadflow
+cp .env.example .env && nano .env        # fill secrets, and set DOMAIN=crm.yourdomain.com
+docker compose -f docker-compose.yml -f docker-compose.prod.yml up -d --build
+```
+
+Caddy gets a free Let's Encrypt certificate automatically and proxies to the app. Postgres, Redis and the
+AI service are only reachable inside the Docker network.
+
+Update later with `git pull && docker compose -f docker-compose.yml -f docker-compose.prod.yml up -d --build`.
+
+---
+
+## First-time setup inside the app
+
+1. **Settings → Profile** — your name, services, past results, booking link (Cal.com / Calendly free link).
+   The AI uses this to personalize everything.
+2. **Settings → AI providers** — paste at least one key (OpenAI, Gemini or Claude) and click **Test
+   connection**; it lists the model names your key can use. Optionally route agents to different models
+   (e.g. a cheap model for the reply classifier) and set a monthly budget.
+3. **Leads → Import** — upload your CSV/XLSX.
+4. **Sequences → New** — start from the default 14-day plan and pick your templates.
+5. **Settings → Notifications** — connect Telegram for phone alerts and the morning digest:
+   create a bot with [@BotFather](https://t.me/BotFather) (`/newbot`), press **Start** in your new bot, get
+   your chat ID from [@userinfobot](https://t.me/userinfobot), paste both, and click **Save & send test**.
+   Click **Enable on this device** for browser push.
+
+## Daily workflow
+
+Open **Today** → each due task opens a composer with the draft ready → **Open in Gmail** (or copy) → send
+it yourself → **Mark as sent**. The next step is scheduled automatically. When someone replies, paste it
+via **Paste reply** on their page: the sequence pauses immediately, and (with an AI key) the reply is
+classified, the stage updated, and a suggested answer waits on Today.
+
+---
+
+## Costs & AI
+
+- AI is only called when you click a button marked **AI** (or a sequence step set to "AI" becomes due).
+- Results are cached: research for 30 days, audits for 7 days, and identical script requests reuse the
+  saved scripts. Templates are always free.
+- Every call is logged with tokens and an estimated cost (**AI usage** page). Prices are estimates in
+  `apps/agents/app/pricing.py`; override them with `PRICES_OVERRIDE` in `.env`.
+- If your chosen provider fails (bad key, no credit, outage), LeadFlow retries with your other saved keys.
+
+## Backups & your data
+
+- The worker runs `pg_dump` every night at 03:00 into `./backups` (`BACKUP_DIR`), keeping the newest 14
+  (`BACKUP_KEEP`). **Settings → Backup & export → Back up now** runs one immediately.
+- Copy the `backups` folder to another drive or a cloud folder now and then.
+- **Restore** a backup (replaces current data) — on Windows run this in Git Bash:
+
+  ```bash
+  gunzip -c backups/leadflow-YYYY-MM-DD-HH-MM.sql.gz | docker compose exec -T postgres psql -U leadflow -d leadflow
+  ```
+
+- **Export all data** (Settings → Backup & export) downloads everything as JSON (never includes passwords,
+  API keys or bot tokens).
+
+## Development
+
+```bash
+npm run lint            # ESLint
+npm run typecheck       # TypeScript (web + db)
+npm test                # Vitest (web) + pytest (agents, mocked LLMs — costs nothing)
+npm run db:studio       # browse the database
+```
+
+Adding a migration: edit `packages/db/prisma/schema.prisma`, then
+
+```bash
+cd packages/db
+npx prisma migrate diff --from-config-datasource --to-schema prisma/schema.prisma --script > prisma/migrations/<timestamp>_<name>/migration.sql
+# delete any 'DROP INDEX "Interaction_embedding_idx"' line (Prisma can't model the pgvector index)
+npx prisma migrate deploy && npx prisma generate
+```
+
+Prompts live in `apps/agents/prompts/*.md` — edit them freely; restart `npm run agents` to reload.
+
+## Troubleshooting
+
+| Symptom | Fix |
+|---|---|
+| "The AI service isn't running" | Start it: `npm run agents` (or `docker compose up -d agents`) |
+| Lighthouse scores missing from audits | Run `npm run agents:setup` (installs Lighthouse); make sure Chrome/Chromium is installed or set `CHROME_PATH` |
+| "Your … key is invalid / out of credit" | Fix the key or billing on the provider's site; Settings → AI providers → Test connection |
+| Telegram "chat not found" | Open your bot in Telegram and press **Start** first, then re-check the chat ID |
+| Nothing appears on Today | The worker must be running (`npm run worker`); steps only become due within your working hours |
+| Port 3000 / 5432 already in use | Change `POSTGRES_PORT` in `.env`, or stop the other program |
