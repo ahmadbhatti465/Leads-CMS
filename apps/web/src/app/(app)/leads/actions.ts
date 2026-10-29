@@ -17,6 +17,7 @@ import { haltLeadSequences } from "@/lib/sequences/engine";
 import { getSettings, requireUserId } from "@/lib/session";
 import { zonedToUtc } from "@/lib/time";
 import { rescoreSoon } from "@/lib/rescore";
+import { emitSoon, leadSummary } from "@/lib/integrations";
 
 const ids = z.array(z.string().min(1)).min(1).max(5000);
 
@@ -50,6 +51,7 @@ export async function saveLead(id: string | null, input: LeadFormInput): Promise
       return id;
     }
     const lead = await tx.lead.create({ data: { ...data, userId, stageId, nextFollowUpAt } });
+    emitSoon(userId, "lead.created", { lead: leadSummary(lead), source: "manual" });
     await syncSocials(tx, lead.id, socials);
     await addInteraction(tx, lead.id, { type: "NOTE", direction: "NONE", body: "Lead added manually" });
     return lead.id;
@@ -217,6 +219,7 @@ export async function logInteraction(input: LogInteractionInput): Promise<Action
       });
       await advanceStageTo(tx, userId, v.leadId, "call_booked");
       await haltLeadSequences(tx, v.leadId, "pause", "Meeting booked");
+      emitSoon(userId, "meeting.created", { leadId: v.leadId, meetingId: row.id, startsAt: startsAt.toISOString(), location: v.url || null });
       return { interactionId: row.id, pausedSequences: 0 };
     }
 
@@ -237,6 +240,7 @@ export async function logInteraction(input: LogInteractionInput): Promise<Action
     if (direction === "IN") {
       await advanceStageTo(tx, userId, v.leadId, "replied");
       pausedSequences = await haltLeadSequences(tx, v.leadId, "pause", "Lead replied");
+      emitSoon(userId, "reply.received", { leadId: v.leadId, interactionId: row.id, subject: v.subject ?? null, body: v.body ?? null });
     }
     if (v.kind === "call" && v.outcome === "Meeting booked") await advanceStageTo(tx, userId, v.leadId, "call_booked");
 

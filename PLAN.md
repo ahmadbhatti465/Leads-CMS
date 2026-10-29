@@ -50,6 +50,9 @@ except the AI model APIs (user's own OpenAI / Gemini / Anthropic keys).
 - **AI cost control:** Redis/DB cache keyed by (agent, lead, input hash); results persisted
   (Audit, Script rows) and reused; "uses AI" badge on every button that calls an LLM; every call
   logged to `AiUsageLog` with tokens + estimated cost; optional monthly budget warning.
+- **Automation (optional):** self-hosted **n8n** container (`docker compose up -d n8n`, port 5678)
+  calls LeadFlow's token-protected `/api/integrations/*` API; LeadFlow posts signed webhook events to
+  n8n. Ready-made workflows in `integrations/n8n/`. n8n never sends email either.
 
 ### Tech choices
 
@@ -78,7 +81,7 @@ so team members can be added later.
 | Model | Key fields |
 |---|---|
 | User | email (unique), passwordHash, name, role |
-| Settings | userId (1:1), profile (myName, signature, services, portfolioLinks, pastResults), bookingLink, dailyEmailLimit, timezone (Asia/Karachi), workingHours, defaultCountry (PK), defaultProvider/model, agentOverrides (json), monthlyBudgetUsd, optOutFooterEnabled/Text, preferredNiches[], telegramChatId, telegramTokenEnc, digestTime, quietHours |
+| Settings | userId (1:1), profile (myName, signature, services, portfolioLinks, pastResults), bookingLink, dailyEmailLimit, timezone (Asia/Karachi), workingHours, defaultCountry (PK), defaultProvider/model, agentOverrides (json), monthlyBudgetUsd, optOutFooterEnabled/Text, preferredNiches[], telegramChatId, telegramTokenEnc, digestTime, digestLastSentOn, quietHours, integrationTokenHash/Last4/UsedAt (n8n API token, SHA-256 only), webhookUrl, webhookSecretEnc, webhookEvents[] |
 | ApiKey | userId, provider (OPENAI/GEMINI/ANTHROPIC, unique per user), ciphertext, iv, tag, last4, lastTestedAt, lastTestOk |
 | PipelineStage | userId, name, key, order, color, isWon, isLost |
 | Lead | userId, name, firstName, company, email, phone, website, websiteDomain, country, city, niche, source, notes, problemFound, score, scoreReason, dealValue, stageId, nextFollowUpAt, lastContactedAt, customValues (json), deletedAt (soft delete) — indexes on (userId, stageId), email, phone, websiteDomain, nextFollowUpAt, score |
@@ -174,3 +177,36 @@ Pydantic model. Entry routing by `request.task`. Endpoints `POST /research | /au
 - [x] Tests: import, dedupe, scheduler, scoring, crypto; agents API tests with fake LLMs
 - [x] GitHub Actions CI
 - [x] Dockerfiles, Caddy example, README (Windows + Linux VPS)
+
+### Phase 6 — Integrations & automation (n8n)
+- [x] Settings → Integrations: create/revoke API token (shown once, only the SHA-256 hash stored)
+- [x] `/api/integrations/*`: ping, leads (bulk add with import cleanup + dedupe, lookup), audit, research, sequence enroll, sequences, replies, meetings
+- [x] Outgoing webhooks (HMAC-SHA256 signed): lead.created, lead.stage_changed, lead.won, reply.received, reply.classified, task.due, meeting.created; test event button
+- [x] n8n service in docker-compose (n8nio/n8n 2.45.6, localhost only, `$env.LEADFLOW_API` / `$env.LEADFLOW_TOKEN`)
+- [x] Workflows: 01 find leads (OpenStreetMap/Overpass), 02 new lead → find email on own site + audit, 03 IMAP replies (read-only), 04 Cal.com/Calendly → meeting
+- [x] Tested end to end locally (20 OSM leads imported; webhook → enrich → audit; booking → meeting)
+- [x] Docs: `integrations/n8n/README.md`, README, WORKING.md, CLAUDE.md
+
+---
+
+## Current status (2026-10-29)
+
+All six phases are done. Checks: `npm run typecheck`, `npm run lint`, 63 Vitest tests, 21 pytest
+tests, ruff, production build — all green. Nothing committed since the initial commit (the n8n work
+is uncommitted in the working tree).
+
+**Open items**
+- [ ] AI keys: a Gemini key is saved and set as default, but Google answers "free tier is not
+      available for this project" — needs billing enabled at aistudio.google.com/billing (or an
+      Anthropic/OpenAI key). Until then every AI button returns that error; nothing else is affected.
+- [ ] `apps/agents` Docker image not yet built successfully (pip/npm downloads reset by the network).
+      Locally the AI service runs fine with `npm run agents`.
+- [ ] n8n: create the owner account at http://localhost:5678; add an IMAP credential to activate workflow 03.
+- [ ] Test data to clean up: "Lahore Smile Studio", "Webhook Test Co", "Webhook Test Two",
+      "New Clinic Owner", "Dr. Booked" (the 20 `osm`-tagged restaurants are real leads).
+
+**Ideas for later (all free)**
+- More lead sources via official free tiers (Google Places API, Foursquare Places) as n8n workflows
+- `lead.won` → Telegram / invoice draft workflow; weekly summary workflow
+- Local LLM support (Ollama) as a fourth provider for zero-cost AI
+- Multi-user / team members (every table already carries `userId`)

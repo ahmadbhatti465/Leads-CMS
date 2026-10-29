@@ -1,0 +1,117 @@
+# LeadFlow + n8n (free, self-hosted automation)
+
+n8n runs next to LeadFlow in Docker (Community Edition — free, no execution limits). It talks to
+LeadFlow through a small token-protected API, and LeadFlow tells n8n when things happen through a
+signed webhook. **Nothing here sends email or messages** — LeadFlow's rule still holds.
+
+```
+ n8n ──(Bearer token)──▶ LeadFlow /api/integrations/*     add leads, log replies/meetings, run audits
+ n8n ◀──(signed webhook)── LeadFlow                        lead.created, reply.classified, task.due, …
+```
+
+## 1. Start n8n
+
+```bash
+docker compose up -d n8n          # → http://localhost:5678
+```
+
+The first time, open <http://localhost:5678> and create your n8n owner account (stored only on your
+machine).
+
+## 2. Connect it to LeadFlow
+
+1. LeadFlow → **Settings → Integrations (n8n)** → **Create token**. Copy it.
+2. Put it in the repo-root `.env`:
+   ```
+   LEADFLOW_TOKEN=lf_…
+   LEADFLOW_API=http://host.docker.internal:3000/api/integrations   # LeadFlow via `npm run dev`
+   # LEADFLOW_API=http://web:3000/api/integrations                  # LeadFlow running in Docker
+   ```
+3. Restart n8n so it picks them up: `docker compose up -d n8n`.
+
+The workflows read these with `{{ $env.LEADFLOW_API }}` and `{{ $env.LEADFLOW_TOKEN }}`, so you never
+paste the token into individual nodes.
+
+## 3. Import the workflows
+
+They're already mounted into the container at `/workflows`:
+
+```bash
+docker compose exec n8n n8n import:workflow --separate --input=/workflows
+```
+
+(Or in the n8n UI: **⋯ → Import from file** and pick the JSON files in this folder.)
+
+| File | What it does | Trigger |
+|---|---|---|
+| `01-find-leads-openstreetmap.json` | Searches **OpenStreetMap** (free, legal open data) for a business category in a city — e.g. dentists in Lahore — keeps those with a website, and adds them to LeadFlow (duplicates skipped, tagged `osm`). Edit the **Search settings** node: `CITY`, `CATEGORY`, `LIMIT`. | Manual, or every Monday 09:00 when activated |
+| `02-new-lead-enrich-and-audit.json` | When LeadFlow adds a lead, visits the lead's **own website** (homepage + /contact) to find a public business email, saves it, then runs LeadFlow's **free website audit** so the lead gets a problem list and score automatically. | LeadFlow webhook (`lead.created`) |
+| `03-import-email-replies-imap.json` | Reads new messages in your inbox (**read-only** IMAP; nothing is marked read or sent). Replies from known leads are logged in LeadFlow, their sequence pauses, and (with an AI key) the reply is classified with a suggested answer waiting on Today. Others are ignored. | IMAP (needs an IMAP credential) |
+| `04-bookings-to-meetings.json` | Cal.com / Calendly booking webhook → logs the meeting on the lead (creates the lead if new), moves it to Call Booked, pauses its sequence. You get a reminder 30 min before. | Webhook `/webhook/booking` |
+
+### Turn on the LeadFlow → n8n webhook (needed for workflow 02)
+
+1. In n8n open **LeadFlow – New lead: find email + audit website** and **Activate** it (toggle top right).
+   Its production URL is `http://localhost:5678/webhook/leadflow`.
+2. LeadFlow → **Settings → Integrations** → webhook URL `http://localhost:5678/webhook/leadflow`,
+   tick `lead.created` (and anything else you want), **Save webhook**, then **Send test event**.
+   - LeadFlow in Docker? Use `http://n8n:5678/webhook/leadflow` instead.
+3. Copy the signing secret shown once if you want to verify `X-LeadFlow-Signature`
+   (`sha256=` + HMAC-SHA256 of the raw body).
+
+One webhook URL receives every event you tick; each workflow filters for the events it handles
+(look at the first Code node). Add your own workflows on the same webhook — e.g. post `lead.won` to
+Telegram.
+
+### Workflow 03 (inbox replies)
+
+Create an **IMAP** credential in n8n (Gmail: enable IMAP and use an *App password*; Outlook/others:
+your IMAP host). Open the workflow, select the credential on the first node, and activate it. It only
+reads mail — LeadFlow still never sends anything.
+
+### Workflow 04 (bookings)
+
+Activate it, then add `http://<your-host>:5678/webhook/booking` as a webhook in Cal.com
+(event `BOOKING_CREATED`) or Calendly (`invitee.created`). Cal.com/Calendly must be able to reach your
+n8n — fine on a VPS; on your PC use a tunnel or keep using manual logging.
+
+## API reference
+
+All requests: `Authorization: Bearer lf_…`, JSON body. Base: `{LEADFLOW_API}` (e.g.
+`http://localhost:3000/api/integrations`).
+
+| Method & path | Body / query | Result |
+|---|---|---|
+| `GET /ping` | — | `{ ok, user }` — token check |
+| `POST /leads` | `{ leads: [ {name, company, email, phone, website, instagram, facebook, linkedin, x, tiktok, youtube, city, country, niche, source, notes, problemFound, custom:{…}} ], onDuplicate: "merge"\|"skip"\|"create", stage: "new", tags: [], source, sequenceId }` — or `{ lead: {…} }` | counts + per-lead `status` (`created` / `merged` / `skipped` / `invalid`), `leadId`, `matchedBy`, `warnings` |
+| `GET /leads` | `?email=` \| `?phone=` \| `?website=` \| `?q=` | matching leads |
+| `POST /leads/{id}/audit` | `{ force?: false, lighthouse?: true }` | audit summary, hook, problems (takes 30–90 s) |
+| `POST /leads/{id}/research` | `{ force?: false }` | AI research (uses your AI key) |
+| `POST /leads/{id}/sequence` | `{ sequenceId }` | enroll in a sequence |
+| `GET /sequences` | — | your sequences |
+| `POST /replies` | `{ fromEmail \| leadId, body, subject?, occurredAt?, classify?: true }` | logs the reply, pauses sequences, classifies; duplicates ignored |
+| `POST /meetings` | `{ email \| leadId, startsAt (ISO), durationMin?, location?, notes?, name?, createLeadIfMissing?: true }` | logs the meeting |
+
+Leads go through the same cleanup as CSV import: emails validated, websites normalized, phones in
+international format (default country from Settings), duplicates matched by email / phone / website.
+
+## Webhook events
+
+`lead.created`, `lead.stage_changed`, `lead.won`, `reply.received`, `reply.classified`, `task.due`,
+`meeting.created`. Payload:
+
+```json
+{ "event": "lead.created", "sentAt": "2026-10-29T09:00:00.000Z",
+  "data": { "lead": { "id": "…", "name": "…", "website": "…", "url": "http://localhost:3000/leads/…" }, "source": "OpenStreetMap" } }
+```
+
+## Finding leads — keep it legal and free
+
+- **OpenStreetMap / Overpass** (workflow 01) is open data and free. Be polite: one query per run.
+  Coverage is best in big cities; add more categories in the Search settings node.
+- Other official, free-tier sources you can wire in the same way: **Google Places API** (monthly free
+  usage), **Foursquare Places API**.
+- Don't scrape Google Maps, LinkedIn, Instagram or Facebook with bots — it breaks their terms, triggers
+  CAPTCHAs and bans, and can get the account you do outreach from blocked.
+- Reading a business's **own public website** for its contact email (workflow 02) is fine; keep
+  outreach relevant and honour opt-outs (LeadFlow's do-not-contact list does this for you).

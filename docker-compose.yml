@@ -93,7 +93,34 @@ services:
     depends_on:
       postgres: { condition: service_healthy }
 
+  # n8n — free, self-hosted automation (Community Edition). Open http://localhost:5678
+  #   docker compose up -d n8n
+  n8n:
+    image: n8nio/n8n:2.45.6
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:${N8N_PORT:-5678}:5678"
+    environment:
+      N8N_ENCRYPTION_KEY: ${N8N_ENCRYPTION_KEY:?set N8N_ENCRYPTION_KEY}
+      GENERIC_TIMEZONE: ${TZ:-Asia/Karachi}
+      TZ: ${TZ:-Asia/Karachi}
+      N8N_HOST: localhost
+      WEBHOOK_URL: ${N8N_WEBHOOK_URL:-http://localhost:5678/}
+      N8N_SECURE_COOKIE: "false" # plain http on localhost; put n8n behind HTTPS before exposing it
+      N8N_DIAGNOSTICS_ENABLED: "false"
+      N8N_PERSONALIZATION_ENABLED: "false"
+      # The bundled LeadFlow workflows read these with {{ $env.LEADFLOW_API }} / {{ $env.LEADFLOW_TOKEN }}.
+      N8N_BLOCK_ENV_ACCESS_IN_NODE: "false"
+      LEADFLOW_API: ${LEADFLOW_API:-http://host.docker.internal:3000/api/integrations}
+      LEADFLOW_TOKEN: ${LEADFLOW_TOKEN:-}
+    extra_hosts:
+      - "host.docker.internal:host-gateway" # reach LeadFlow running on the host (npm run dev), also on Linux
+    volumes:
+      - n8n-data:/home/node/.n8n
+      - ./integrations/n8n:/workflows:ro
+
 volumes:
   pgdata:
   redisdata:
   fastembed-cache:
+  n8n-data:

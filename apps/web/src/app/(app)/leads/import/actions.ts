@@ -9,6 +9,7 @@ import { domainOf, firstNameOf, normalizeCountry, normalizeEmail, normalizePhone
 import { addInteraction, addMissingSocials } from "@/lib/leads/service";
 import { getSettings, requireUserId } from "@/lib/session";
 import { rescoreLeads } from "@/lib/rescore";
+import { emitSoon, leadSummary } from "@/lib/integrations";
 
 /** Looks up existing leads that share any email, phone or website domain with the file. */
 export async function findExistingMatches(keys: {
@@ -159,6 +160,7 @@ export async function importChunk(
           },
         });
         await addInteraction(tx, lead.id, { type: "NOTE", direction: "NONE", body: `Imported from ${job.fileName}` });
+        emitSoon(userId, "lead.created", { lead: leadSummary(lead), source: `import:${job.fileName}` });
         imported++;
       });
     } catch (err) {

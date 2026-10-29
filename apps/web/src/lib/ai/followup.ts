@@ -9,6 +9,7 @@ import { loadSettings } from "@/lib/settings";
 import { AgentsError, auditDigest, callAgent, leadPayload, profilePayload } from "./agents-client";
 import { resolveProviders } from "./providers";
 import { logUsage } from "./usage";
+import { emitSoon } from "@/lib/integrations";
 
 const HISTORY_LIMIT = 30;
 
@@ -191,6 +192,15 @@ export async function classifyAndApply(userId: string, interactionId: string): P
     }
   });
 
+  emitSoon(userId, "reply.classified", {
+    leadId: lead.id,
+    interactionId,
+    label: c.label,
+    confidence: c.confidence,
+    summary: c.summary,
+    actions,
+    suggestedResponse: c.suggested_response,
+  });
   await notify(userId, {
     type: "reply",
     title: `${lead.name}: ${REPLY_LABEL_TEXT[c.label]}`,

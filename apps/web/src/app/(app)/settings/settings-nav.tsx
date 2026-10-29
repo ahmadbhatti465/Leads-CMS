@@ -10,6 +10,7 @@ export const SETTINGS_SECTIONS = [
   { href: "/settings/outreach", label: "Outreach" },
   { href: "/settings/hours", label: "Working hours" },
   { href: "/settings/notifications", label: "Notifications" },
+  { href: "/settings/integrations", label: "Integrations (n8n)" },
   { href: "/settings/pipeline", label: "Pipeline stages" },
   { href: "/settings/tags", label: "Tags" },
   { href: "/settings/fields", label: "Custom fields" },

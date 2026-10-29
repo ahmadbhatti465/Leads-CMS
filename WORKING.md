@@ -2,7 +2,8 @@
 
 This document explains how every part of LeadFlow works together: what runs where, how data
 moves, and what happens behind each button. For setup instructions see [README.md](README.md);
-for the original plan and schema overview see [PLAN.md](PLAN.md).
+for the plan, schema, checklist and current status / open items see [PLAN.md](PLAN.md);
+for coding conventions and environment gotchas see [CLAUDE.md](CLAUDE.md).
 
 ---
 
@@ -53,6 +54,7 @@ follow-up. Two rules shape everything:
 | AI service | `apps/agents/app` | `npm run agents` (or `agents` container) | 8000 (internal only) |
 | PostgreSQL + pgvector | `packages/db/prisma` | `docker compose up -d postgres` | 5432 |
 | Redis | — | `docker compose up -d redis` | 6379 |
+| n8n (optional automation) | `integrations/n8n` | `docker compose up -d n8n` | 5678 |
 
 The web app and the worker share one codebase (`apps/web`), so the scheduling, notification and
 AI-calling logic lives in one place (`apps/web/src/lib`) and is used by both.
@@ -75,9 +77,11 @@ AI-Lead-CRM/
 │   │   │   ├── tasks/               Mark as sent / snooze / skip / classify actions
 │   │   │   ├── analytics/  ai-usage/  notifications/
 │   │   │   └── settings/            profile, AI keys, outreach, hours, notifications,
-│   │   │                            stages, tags, custom fields, do-not-contact, backups
+│   │   │                            stages, tags, custom fields, do-not-contact, backups,
+│   │   │                            integrations (n8n token + webhook)
 │   │   ├── src/app/api/             route handlers: auth, AI streaming, exports, PDF,
-│   │   │                            notifications, push subscriptions
+│   │   │                            notifications, push subscriptions,
+│   │   │                            integrations/* (token API used by n8n, §16)
 │   │   ├── src/lib/                 all business logic (see §12)
 │   │   ├── src/components/          UI (shadcn-style on Radix), charts, composer, panels
 │   │   ├── worker/                  BullMQ worker entry + scheduled jobs
@@ -93,6 +97,7 @@ AI-Lead-CRM/
 │       ├── prompts/*.md             editable prompts
 │       └── lighthouse/              local Lighthouse CLI install
 ├── packages/db/                     Prisma schema, migrations, seed, shared client
+├── integrations/n8n/                ready-to-import n8n workflows + API reference
 ├── scripts/                         with-env.mjs (loads .env), agents.mjs (Python helper)
 ├── deploy/Caddyfile                 free HTTPS on a VPS
 ├── docker-compose.yml               full stack; docker-compose.prod.yml adds Caddy
@@ -524,6 +529,12 @@ ready, today's meetings, and yesterday's touches and replies. Sent once per day 
   `gunzip -c backups/<file>.sql.gz | docker compose exec -T postgres psql -U leadflow -d leadflow`.
 - **Export all data** (`/api/export-all`): everything as one JSON file — never includes password
   hashes, API keys or bot tokens. Leads alone can be exported as CSV.
+- **Integrations / n8n** (Settings → Integrations, `src/lib/integrations.ts`,
+  `src/app/api/integrations/*`): a Bearer token (only its SHA-256 hash is stored) lets n8n add
+  leads (same cleanup + dedupe as CSV import, `src/lib/leads/ingest.ts`), log replies and meetings,
+  and run audits/research. LeadFlow posts events (`lead.created`, `reply.classified`, `task.due`, …)
+  to one webhook URL, signed with `X-LeadFlow-Signature: sha256=<HMAC>`. Ready-made workflows and
+  the API reference live in `integrations/n8n/README.md`.
 
 ---
 
@@ -545,6 +556,7 @@ ready, today's meetings, and yesterday's touches and replies. Sent once per day 
 | `scoring.ts`, `rescore.ts` | lead score |
 | `analytics.ts` | reply-rate math, weekly buckets |
 | `backup.ts`, `audit-pdf.tsx` | backups, audit PDF |
+| `integrations.ts`, `integration-api.ts`, `leads/ingest.ts` | API tokens, signed webhook events, the auth/validation wrapper for `/api/integrations/*`, adding leads from the API with import cleanup + dedupe |
 
 ---
 
@@ -601,7 +613,67 @@ LangGraph keeps its own checkpoint tables in the separate `langgraph` schema.
 | Migrations / seed | `npm run db:deploy` · `npm run db:seed` |
 | Checks | `npm run lint` · `npm run typecheck` · `npm test` (Vitest + pytest with fake LLMs — costs nothing) |
 | Full stack in Docker | `docker compose up -d --build` |
+| n8n automation | `docker compose up -d n8n` → http://localhost:5678 (see §16) |
 | VPS with HTTPS | `docker compose -f docker-compose.yml -f docker-compose.prod.yml up -d --build` (set `DOMAIN`) |
 
 GitHub Actions (`.github/workflows/ci.yml`) runs lint, typecheck and tests for the web app and
 ruff + pytest for the AI service on every push and pull request.
+
+---
+
+## 16. Automation with n8n (optional)
+
+n8n (free, self-hosted Community Edition) runs as one more container and does the "glue" work
+LeadFlow deliberately doesn't: finding leads, enriching them, reading your inbox, catching bookings.
+It still never sends email or messages.
+
+```
+ n8n ──(Authorization: Bearer lf_…)──▶ LeadFlow /api/integrations/*
+ n8n ◀──(POST, X-LeadFlow-Signature)── LeadFlow webhook events
+```
+
+**Token.** Settings → Integrations → **Create token**. The token (`lf_` + 32 random chars) is shown
+once; only its SHA-256 hash is stored (`Settings.integrationTokenHash`). Every `/api/integrations/*`
+route is wrapped by `integrationRoute()` (`src/lib/integration-api.ts`): it looks the user up by the
+token hash, validates the body (or query for GET) with Zod and returns `401` / `400 {issues}` /
+`500` as JSON. These routes are excluded from the login redirect in `src/proxy.ts`.
+
+**API** (`src/app/api/integrations/`): `GET /ping`; `POST /leads` (one or many leads — same
+cleanup and duplicate rules as CSV import via `src/lib/leads/ingest.ts`, optional stage, tags,
+sequence enrollment, then rescoring); `GET /leads?email|phone|website|q`; `POST /leads/{id}/audit`;
+`POST /leads/{id}/research`; `POST /leads/{id}/sequence`; `GET /sequences`; `POST /replies` (find
+lead by email, log the reply, move to Replied, pause sequences, optionally classify; identical
+replies within 30 days are ignored); `POST /meetings` (create the lead if needed, log the meeting,
+move to Call Booked, pause sequences). Full reference: `integrations/n8n/README.md`.
+
+**Webhook events** (`emitEvent` in `src/lib/integrations.ts`): `lead.created`,
+`lead.stage_changed`, `lead.won`, `reply.received`, `reply.classified`, `task.due`,
+`meeting.created`. Only ticked events are sent, to one URL, as
+`{ event, sentAt, data }` with `X-LeadFlow-Event` and `X-LeadFlow-Signature: sha256=<HMAC of raw
+body>`. Sending is fire-and-forget with a 10 s timeout, so a down n8n never breaks the app. Events
+are emitted from lead create/import, stage changes, quick-log replies and meetings, reply
+classification and the worker's due-task check.
+
+**Workflows** (`integrations/n8n/*.json`, mounted into the container at `/workflows`):
+
+| # | Trigger | What it does |
+|---|---|---|
+| 01 | Manual / Monday 09:00 | Nominatim finds the city centre → Overpass (OpenStreetMap) searches a category within a radius → leads with a website are sent to `POST /leads` (duplicates skipped, tag `osm`). Edit the "Search settings" node. |
+| 02 | Webhook `/webhook/leadflow` (`lead.created`) | Reads the lead's own homepage + /contact for a public email, saves it, runs the free audit. |
+| 03 | IMAP (read-only) | New inbox mail from known leads → `POST /replies` (needs your IMAP credential). |
+| 04 | Webhook `/webhook/booking` | Cal.com / Calendly booking → `POST /meetings`. |
+
+**Config.** `.env`: `N8N_ENCRYPTION_KEY`, `LEADFLOW_API` (`http://host.docker.internal:3000/api/integrations`
+when LeadFlow runs with `npm run dev`, `http://web:3000/api/integrations` when it runs in Docker),
+`LEADFLOW_TOKEN`. Workflows read them as `{{ $env.LEADFLOW_API }}` / `{{ $env.LEADFLOW_TOKEN }}`
+(allowed by `N8N_BLOCK_ENV_ACCESS_IN_NODE=false`). In LeadFlow set the webhook URL to
+`http://localhost:5678/webhook/leadflow` (or `http://n8n:5678/...` inside Docker).
+
+**Useful n8n CLI** (inside the container; in Git Bash prefix with `MSYS_NO_PATHCONV=1`):
+`n8n import:workflow --separate --input=/workflows`, `n8n list:workflow`,
+`n8n publish:workflow --id=<id>` then restart the container. The n8n Code node sandbox has no
+`URL` class — parse URLs with a regex.
+
+**Lead sources — stay legal and free.** OpenStreetMap open data and the businesses' own websites
+are fine; official free tiers (Google Places API, Foursquare) can be added the same way. Don't
+scrape Google Maps / LinkedIn / Instagram / Facebook with bots.

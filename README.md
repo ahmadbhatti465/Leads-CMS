@@ -24,6 +24,7 @@ miss a follow-up.
 | Follow-ups | Sequences (multi-step, multi-channel, template or AI, A/B variants), working-hours scheduling, auto-pause on reply, Today view, snooze/skip/reschedule, daily send counter, do-not-contact list |
 | Notifications | In-app, browser push (self-generated VAPID keys), Telegram bot alerts + morning digest, quiet hours |
 | Insights | Rule-based lead score (0–100 with a one-line reason), analytics (funnel, weekly activity, reply rates by channel/template/sequence/niche, A/B, revenue), AI usage & cost page |
+| Automation | Optional self-hosted **n8n**: token API + signed webhooks; ready workflows to find leads on OpenStreetMap, find emails on a lead's own site + auto-audit, log inbox replies (read-only IMAP), turn Cal.com/Calendly bookings into meetings |
 | Ops | Nightly `pg_dump` backups (keeps 14), "Export all data" (JSON), Docker Compose, Caddy HTTPS, GitHub Actions CI |
 
 **Stack:** Next.js 16 (App Router, TypeScript, Tailwind, shadcn-style UI on Radix), Auth.js, Prisma 7 +
@@ -34,10 +35,14 @@ embeddings), Lighthouse + Chromium.
 apps/web       Next.js app + background worker (worker/)
 apps/agents    Python AI service (FastAPI + LangGraph); prompts in apps/agents/prompts/*.md
 packages/db    Prisma schema, migrations, seed
+integrations/  n8n workflows + integration API reference
 deploy/        Caddyfile for HTTPS on a VPS
 ```
 
-See [PLAN.md](PLAN.md) for the architecture diagram and database schema.
+Docs: [PLAN.md](PLAN.md) — architecture, schema, checklist and **current status / open items** ·
+[WORKING.md](WORKING.md) — how everything works end to end ·
+[CLAUDE.md](CLAUDE.md) — guide for coding on this repo (humans and AI assistants) ·
+[integrations/n8n/README.md](integrations/n8n/README.md) — automation.
 
 ---
 
@@ -144,6 +149,14 @@ it yourself → **Mark as sent**. The next step is scheduled automatically. When
 via **Paste reply** on their page: the sequence pauses immediately, and (with an AI key) the reply is
 classified, the stage updated, and a suggested answer waits on Today.
 
+## Automation with n8n (optional, free)
+
+`docker compose up -d n8n` starts a self-hosted n8n at <http://localhost:5678>. Create a token in
+**Settings → Integrations (n8n)**, put it in `.env` as `LEADFLOW_TOKEN`, and import the ready-made
+workflows in [`integrations/n8n/`](integrations/n8n/README.md): find leads on OpenStreetMap, find a
+lead's email on its own website + auto-audit, log inbox replies (read-only IMAP), and turn
+Cal.com/Calendly bookings into meetings. n8n never sends email either.
+
 ---
 
 ## Costs & AI
@@ -198,4 +211,7 @@ Prompts live in `apps/agents/prompts/*.md` — edit them freely; restart `npm ru
 | "Your … key is invalid / out of credit" | Fix the key or billing on the provider's site; Settings → AI providers → Test connection |
 | Telegram "chat not found" | Open your bot in Telegram and press **Start** first, then re-check the chat ID |
 | Nothing appears on Today | The worker must be running (`npm run worker`); steps only become due within your working hours |
+| Gemini: "free tier is not available for this project" | Google doesn't offer the free tier to that account/project — enable billing at aistudio.google.com/billing, or use an Anthropic/OpenAI key |
+| n8n workflow can't reach LeadFlow (401 / connection refused) | Check `LEADFLOW_TOKEN` and `LEADFLOW_API` in `.env`, then `docker compose up -d n8n` to reload them |
+| OpenStreetMap workflow fails with 502/504 | The free Overpass server is busy — wait or switch `OVERPASS_URL` in the Search settings node |
 | Port 3000 / 5432 already in use | Change `POSTGRES_PORT` in `.env`, or stop the other program |

@@ -9,6 +9,7 @@ import { rescoreLeads } from "@/lib/rescore";
 import { createDueTasks } from "@/lib/sequences/engine";
 import { buildDigest } from "@/lib/digest";
 import { zonedParts } from "@/lib/sequences/schedule";
+import { emitEvent } from "@/lib/integrations";
 
 const MINUTE = 60_000;
 
@@ -70,6 +71,10 @@ async function dueTaskAlerts(now: Date) {
         .filter(Boolean)
         .join("\n"),
       link: "/",
+    });
+    await emitEvent(userId, "task.due", {
+      overdue,
+      tasks: tasks.map((t) => ({ id: t.id, type: t.type, title: t.title, dueAt: t.dueAt.toISOString(), leadId: t.leadId, leadName: t.lead?.name ?? null })),
     });
     await prisma.task.updateMany({ where: { id: { in: tasks.map((t) => t.id) } }, data: { notifiedAt: now } });
   }

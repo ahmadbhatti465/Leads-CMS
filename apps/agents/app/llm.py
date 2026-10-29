@@ -64,6 +64,8 @@ def explain_error(provider: str, exc: BaseException) -> str:
         return f"{name} took too long to answer. Try again."
     if status == 401 or "invalid api key" in text or "api key not valid" in text or "invalid x-api-key" in text or "incorrect api key" in text:
         return f"Your {name} key is invalid. Check Settings → AI providers."
+    if "free tier is not available" in text:
+        return f"Google doesn't offer the free {name} tier for this key's project. Enable billing at aistudio.google.com/billing or use another key."
     if "insufficient_quota" in text or "credit balance" in text or "billing" in text or status == 402:
         return f"Your {name} key is out of credit. Add credits on the provider's site."
     if status == 404 or "model_not_found" in text or ("model" in text and "not found" in text):

@@ -202,6 +202,14 @@ model Settings {
   digestEnabled    Boolean @default(false)
   digestTime       String  @default("08:30") // HH:mm in timezone
   digestLastSentOn String? // yyyy-mm-dd (user's timezone) — prevents double digests
+
+  // Integrations (n8n etc.)
+  integrationTokenHash  String? @unique // sha256 of the API token; the token itself is shown once
+  integrationTokenLast4 String?
+  integrationTokenUsedAt DateTime?
+  webhookUrl            String?
+  webhookSecretEnc      String? // HMAC signing secret (encrypted)
+  webhookEvents         String[] @default([])
   quietStart       String? // HH:mm
   quietEnd         String? // HH:mm
 

@@ -1,0 +1,53 @@
+{
+  "id": "lfImapReplies0003",
+  "name": "LeadFlow – Import email replies (IMAP, read-only)",
+  "active": false,
+  "settings": { "executionOrder": "v1", "timezone": "Asia/Karachi" },
+  "nodes": [
+    {
+      "id": "8b1f3a52-0003-4c1a-9a01-000000000001",
+      "name": "New email in inbox",
+      "type": "n8n-nodes-base.emailReadImap",
+      "typeVersion": 2,
+      "position": [0, 100],
+      "parameters": {
+        "mailbox": "INBOX",
+        "postProcessAction": "nothing",
+        "format": "simple",
+        "options": {}
+      }
+    },
+    {
+      "id": "8b1f3a52-0003-4c1a-9a01-000000000002",
+      "name": "Keep only the new text",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [260, 100],
+      "parameters": {
+        "jsCode": "// Extracts sender + the reply text, cutting the quoted original (\"On … wrote:\", \"-----Original Message-----\").\nconst out = [];\nfor (const item of $input.all()) {\n  const m = item.json;\n  const from = String(m.from ?? '');\n  const email = (from.match(/<([^>]+)>/)?.[1] ?? from).trim().toLowerCase();\n  if (!email.includes('@')) continue;\n  let text = String(m.textPlain ?? m.text ?? '').replace(/\\r/g, '');\n  const cut = text.search(/\\n(On .{5,200}wrote:|-{2,}\\s*Original Message|From: .+\\n(Sent|Date): )/i);\n  if (cut > 0) text = text.slice(0, cut);\n  text = text.split('\\n').filter((l) => !l.startsWith('>')).join('\\n').trim();\n  if (!text) continue;\n  out.push({ json: { fromEmail: email, subject: m.subject ?? null, body: text.slice(0, 20000), occurredAt: m.date ? new Date(m.date).toISOString() : undefined } });\n}\nreturn out;"
+      }
+    },
+    {
+      "id": "8b1f3a52-0003-4c1a-9a01-000000000003",
+      "name": "Log reply in LeadFlow",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [520, 100],
+      "onError": "continueRegularOutput",
+      "parameters": {
+        "method": "POST",
+        "url": "={{ $env.LEADFLOW_API }}/replies",
+        "sendHeaders": true,
+        "headerParameters": { "parameters": [{ "name": "Authorization", "value": "=Bearer {{ $env.LEADFLOW_TOKEN }}" }] },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify($json) }}",
+        "options": { "timeout": 180000 }
+      }
+    }
+  ],
+  "connections": {
+    "New email in inbox": { "main": [[{ "node": "Keep only the new text", "type": "main", "index": 0 }]] },
+    "Keep only the new text": { "main": [[{ "node": "Log reply in LeadFlow", "type": "main", "index": 0 }]] }
+  }
+}
