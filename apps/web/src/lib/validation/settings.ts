@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { SERVICE_KEYS } from "@/lib/services";
 
 const optionalUrl = z.union([z.literal(""), z.url("Enter a full URL starting with https://")]);
 const hhmm = z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/, "Use HH:mm");
@@ -12,6 +13,7 @@ export const profileSchema = z.object({
   pastResults: z.string().max(4000),
   bookingLink: optionalUrl,
   preferredNiches: z.string().max(1000), // comma-separated
+  offeredServices: z.array(z.enum(SERVICE_KEYS)).max(SERVICE_KEYS.length), // empty = all
 });
 export type ProfileInput = z.infer<typeof profileSchema>;
 

@@ -85,7 +85,7 @@ All requests: `Authorization: Bearer lf_…`, JSON body. Base: `{LEADFLOW_API}` 
 | `GET /ping` | — | `{ ok, user }` — token check |
 | `POST /leads` | `{ leads: [ {name, company, email, phone, website, instagram, facebook, linkedin, x, tiktok, youtube, city, country, niche, source, notes, problemFound, custom:{…}} ], onDuplicate: "merge"\|"skip"\|"create", stage: "new", tags: [], source, sequenceId }` — or `{ lead: {…} }` | counts + per-lead `status` (`created` / `merged` / `skipped` / `invalid`), `leadId`, `matchedBy`, `warnings` |
 | `GET /leads` | `?email=` \| `?phone=` \| `?website=` \| `?q=` | matching leads |
-| `POST /leads/{id}/audit` | `{ force?: false, lighthouse?: true }` | audit summary, hook, problems (takes 30–90 s) |
+| `POST /leads/{id}/audit` | `{ force?: false, lighthouse?: true }` | audit summary, hook, problems, `needs` (per-service need: service, level, reasons) and `fit` (budget, intent, signals) (takes 30–90 s) |
 | `POST /leads/{id}/research` | `{ force?: false }` | AI research (uses your AI key) |
 | `POST /leads/{id}/sequence` | `{ sequenceId }` | enroll in a sequence |
 | `GET /sequences` | — | your sequences |

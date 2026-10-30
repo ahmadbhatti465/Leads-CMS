@@ -5,6 +5,7 @@ import { z } from "zod";
 import { prisma, AGENT_NAMES, type AiProvider } from "@leadflow/db";
 import { encryptSecret, decryptSecret } from "@/lib/crypto";
 import { testProviderKey, PROVIDERS } from "@/lib/ai-providers";
+import { rescoreLeads } from "@/lib/rescore";
 import { getSettings, requireUserId } from "@/lib/session";
 import {
   aiPrefsSchema,
@@ -43,8 +44,11 @@ export async function saveProfile(input: ProfileInput): Promise<ActionResult> {
       pastResults: d.pastResults || null,
       bookingLink: d.bookingLink || null,
       preferredNiches: splitList(d.preferredNiches, /,/),
+      offeredServices: d.offeredServices,
     },
   });
+  // Offered services and niches change every lead's score.
+  rescoreLeads({ userId }).catch((err) => console.error("[rescore]", err));
   revalidatePath("/settings", "layout");
   return { ok: true, message: "Profile saved" };
 }

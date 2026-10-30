@@ -62,10 +62,13 @@ def research_block(r: ResearchResult | None) -> str | None:
     return "\n".join(x for x in lines if x)
 
 
-def audit_block(a: AuditDigest | None) -> str | None:
-    if not a or not (a.problems or a.hook):
+def audit_block(a: AuditDigest | None, allowed: list[str] | None = None) -> str | None:
+    if not a or not (a.problems or a.hook or a.needs):
         return None
     lines = [f"- [{p.impact}] {p.title}: {p.detail}" for p in a.problems[:6]]
+    needs = [n for n in a.needs if n.level != "low" and (not allowed or n.service in allowed)][:3]
+    if needs:
+        lines.append("Best-fit services to pitch (strongest first): " + " | ".join(f"{n.service} — {'; '.join(n.reasons[:2])}" for n in needs))
     if a.hook:
         lines.append(f"Suggested hook: {a.hook}")
     scores = {k: v for k, v in a.scores.items() if v is not None}
@@ -100,7 +103,7 @@ def build_context(
     sections = [
         ("LEAD", lead_block(lead)),
         ("ABOUT THEIR BUSINESS", research_block(research)),
-        ("PROBLEMS FOUND ON THEIR WEBSITE", audit_block(audit)),
+        ("PROBLEMS FOUND ON THEIR WEBSITE", audit_block(audit, list(profile.offered_services))),
         ("ME (THE SENDER)", profile_block(profile)),
     ]
     return "\n\n".join(f"## {title}\n{body}" for title, body in sections if body)

@@ -1,12 +1,14 @@
 "use client";
 
 import { useTransition } from "react";
-import { useForm } from "react-hook-form";
+import { Controller, useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { Card, CardContent, CardDescription, CardFooter, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import { FormField } from "@/components/form-field";
+import { SERVICES } from "@/lib/services";
+import { cn } from "@/lib/utils";
 import { profileSchema, type ProfileInput } from "@/lib/validation/settings";
 import { saveProfile } from "../actions";
 import { SaveButton, toastResult } from "../save-button";
@@ -14,7 +16,7 @@ import { SaveButton, toastResult } from "../save-button";
 export function ProfileForm({ defaults }: { defaults: ProfileInput }) {
   const [pending, startTransition] = useTransition();
   const form = useForm<ProfileInput>({ resolver: zodResolver(profileSchema), defaultValues: defaults });
-  const { register, formState } = form;
+  const { register, control, formState } = form;
   const err = (k: keyof ProfileInput) => formState.errors[k]?.message;
 
   const onSubmit = form.handleSubmit((values) =>
@@ -49,8 +51,42 @@ export function ProfileForm({ defaults }: { defaults: ProfileInput }) {
             <Input id="bookingLink" placeholder="https://cal.com/you/15min" {...register("bookingLink")} />
           </FormField>
           <FormField
+            id="offeredServices"
+            label="Services you sell"
+            hint="Audits look for leads that need these; leads are scored on them. None selected = all."
+            error={err("offeredServices")}
+            className="sm:col-span-2"
+          >
+            <Controller
+              control={control}
+              name="offeredServices"
+              render={({ field }) => (
+                <div id="offeredServices" className="flex flex-wrap gap-2">
+                  {SERVICES.map(({ key, label }) => {
+                    const on = field.value.includes(key);
+                    return (
+                      <button
+                        key={key}
+                        type="button"
+                        aria-pressed={on}
+                        onClick={() => field.onChange(on ? field.value.filter((k) => k !== key) : [...field.value, key])}
+                        className={cn(
+                          "h-9 rounded-md border px-3 text-sm font-medium",
+                          on ? "border-primary bg-primary text-primary-foreground" : "hover:bg-accent",
+                        )}
+                      >
+                        {label}
+                      </button>
+                    );
+                  })}
+                </div>
+              )}
+            />
+          </FormField>
+          <FormField
             id="services"
-            label="Services you offer"
+            label="How you describe your services"
+            hint="Goes into every AI prompt. e.g. “Next.js web apps, Flutter mobile apps, n8n automation, SEO”"
             error={err("services")}
             className="sm:col-span-2"
           >

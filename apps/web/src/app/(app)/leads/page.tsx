@@ -7,6 +7,7 @@ import { Button } from "@/components/ui/button";
 import { buildLeadOrderBy, buildLeadWhere, parseLeadFilters } from "@/lib/leads/query";
 import { getSettings, requireUserId } from "@/lib/session";
 import { LeadsTable, type LeadRow } from "./leads-table";
+import { SERVICES } from "@/lib/services";
 
 export const metadata: Metadata = { title: "Leads" };
 
@@ -39,6 +40,7 @@ export default async function LeadsPage({ searchParams }: PageProps<"/leads">) {
         city: true,
         score: true,
         scoreReason: true,
+        needs: true,
         lastContactedAt: true,
         nextFollowUpAt: true,
         createdAt: true,
@@ -69,6 +71,7 @@ export default async function LeadsPage({ searchParams }: PageProps<"/leads">) {
     nextFollowUpAt: l.nextFollowUpAt?.toISOString() ?? null,
     createdAt: l.createdAt.toISOString(),
     tags: l.tags.map((t) => t.tag),
+    needs: l.needs.filter((n) => !settings.offeredServices.length || settings.offeredServices.includes(n)),
   }));
 
   return (
@@ -101,6 +104,7 @@ export default async function LeadsPage({ searchParams }: PageProps<"/leads">) {
         tags={tags}
         niches={niches.map((n) => n.niche!)}
         countries={countries.map((c) => c.country!)}
+        services={SERVICES.filter((sv) => !settings.offeredServices.length || settings.offeredServices.includes(sv.key))}
         sequences={sequences}
       />
     </>

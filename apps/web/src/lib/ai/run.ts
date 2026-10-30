@@ -7,6 +7,7 @@ import { AgentsError, auditDigest, leadPayload, profilePayload, streamAgent, typ
 import { resolveProviders } from "./providers";
 import { budgetWarning, logUsage } from "./usage";
 import { rescoreSoon } from "@/lib/rescore";
+import { needKeys, type ServiceNeed } from "@/lib/services";
 
 const DAY = 86_400_000;
 const RESEARCH_TTL = 30 * DAY;
@@ -162,8 +163,11 @@ export async function runLeadTask(userId: string, task: "research" | "audit" | "
         summary: result.summary as string,
         hook: (result.hook as string) ?? null,
         severity: result.severity as number,
+        needs: (result.needs ?? undefined) as Prisma.InputJsonValue | undefined,
+        fit: (result.fit ?? undefined) as Prisma.InputJsonValue | undefined,
       },
     });
+    await prisma.lead.update({ where: { id: lead.id }, data: { needs: needKeys(result.needs as ServiceNeed[] | undefined) } });
     // Fill "Problem found" automatically if the user hasn't written one.
     if (!lead.problemFound && problems.length) {
       await prisma.lead.update({

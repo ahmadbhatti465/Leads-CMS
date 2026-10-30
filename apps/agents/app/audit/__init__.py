@@ -35,6 +35,11 @@ async def run_audit(
         except Exception as exc:  # noqa: BLE001
             raw["error"] = f"The site couldn't be loaded ({type(exc).__name__})."
             return raw, warnings
+        if page.status in (401, 403, 429):
+            # Bot protection / rate limiting: the site works for people, we just can't check it.
+            raw["blocked"] = True
+            raw["error"] = f"The site blocks automated checks (HTTP {page.status}). Open it yourself to review it."
+            return raw, warnings
         if page.status >= 400:
             raw["error"] = f"The homepage returned HTTP {page.status}."
             return raw, warnings
@@ -46,17 +51,19 @@ async def run_audit(
         raw["page"] = checks.analyze_html(page.text, page.url, page.headers)
         links = raw["page"].pop("links")
         image_urls = raw["page"].pop("image_urls")
+        raw["signals"] = raw["page"].pop("signals")
 
         socials = {**raw["page"]["socials_on_site"], **{k.lower(): v for k, v in (lead_socials or {}).items()}}
-        emit("Checking HTTPS, sitemap, links, images and social profiles…")
-        https, files, link_report, images, social_report = await asyncio.gather(
+        emit("Checking HTTPS, sitemap, links, images, social profiles and careers page…")
+        https, files, link_report, images, social_report, hiring = await asyncio.gather(
             checks.check_https(http, page.url),
             checks.check_site_files(http, page.url),
             checks.check_links(http, links, max_links),
             checks.check_images(http, image_urls),
             checks.check_socials(http, socials),
+            checks.check_hiring(http, raw["signals"].get("careers_url")),
         )
-        raw.update(https=https, files=files, links=link_report, images=images, socials=social_report)
+        raw.update(https=https, files=files, links=link_report, images=images, socials=social_report, hiring=hiring)
 
     if run_lighthouse:
         if not lighthouse.lighthouse_command():

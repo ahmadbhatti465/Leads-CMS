@@ -81,10 +81,10 @@ so team members can be added later.
 | Model | Key fields |
 |---|---|
 | User | email (unique), passwordHash, name, role |
-| Settings | userId (1:1), profile (myName, signature, services, portfolioLinks, pastResults), bookingLink, dailyEmailLimit, timezone (Asia/Karachi), workingHours, defaultCountry (PK), defaultProvider/model, agentOverrides (json), monthlyBudgetUsd, optOutFooterEnabled/Text, preferredNiches[], telegramChatId, telegramTokenEnc, digestTime, digestLastSentOn, quietHours, integrationTokenHash/Last4/UsedAt (n8n API token, SHA-256 only), webhookUrl, webhookSecretEnc, webhookEvents[] |
+| Settings | userId (1:1), profile (myName, signature, services, offeredServices[], portfolioLinks, pastResults), bookingLink, dailyEmailLimit, timezone (Asia/Karachi), workingHours, defaultCountry (PK), defaultProvider/model, agentOverrides (json), monthlyBudgetUsd, optOutFooterEnabled/Text, preferredNiches[], telegramChatId, telegramTokenEnc, digestTime, digestLastSentOn, quietHours, integrationTokenHash/Last4/UsedAt (n8n API token, SHA-256 only), webhookUrl, webhookSecretEnc, webhookEvents[] |
 | ApiKey | userId, provider (OPENAI/GEMINI/ANTHROPIC, unique per user), ciphertext, iv, tag, last4, lastTestedAt, lastTestOk |
 | PipelineStage | userId, name, key, order, color, isWon, isLost |
-| Lead | userId, name, firstName, company, email, phone, website, websiteDomain, country, city, niche, source, notes, problemFound, score, scoreReason, dealValue, stageId, nextFollowUpAt, lastContactedAt, customValues (json), deletedAt (soft delete) — indexes on (userId, stageId), email, phone, websiteDomain, nextFollowUpAt, score |
+| Lead | userId, name, firstName, company, email, phone, website, websiteDomain, country, city, niche, source, notes, problemFound, needs[] (service keys), score, scoreReason, dealValue, stageId, nextFollowUpAt, lastContactedAt, customValues (json), deletedAt (soft delete) — indexes on (userId, stageId), email, phone, websiteDomain, nextFollowUpAt, score |
 | LeadSocial | leadId, platform (INSTAGRAM/FACEBOOK/LINKEDIN/X/TIKTOK/YOUTUBE/OTHER), url, resolves (bool?), checkedAt |
 | CustomField | userId, key, label, type (TEXT/NUMBER/DATE/URL/SELECT), options |
 | Tag / LeadTag | userId, name, color / leadId+tagId (PK) |
@@ -94,7 +94,7 @@ so team members can be added later.
 | Sequence / SequenceStep | name, isActive / order, dayOffset, channel, mode (TEMPLATE/AI), templateId, variantB templateId (A/B) |
 | SequenceEnrollment | leadId, sequenceId, status (ACTIVE/PAUSED/COMPLETED/STOPPED), currentStep, nextRunAt, pausedReason |
 | Task | userId, leadId, enrollmentId, stepId, type (EMAIL/CALL/LOOM/DM/FOLLOWUP/REMINDER/MEETING), title, dueAt, status (OPEN/DONE/SKIPPED/SNOOZED), draft (json), variant |
-| Audit | leadId, url, status, raw (json), lighthouseMobile/Desktop (json), problems (json ranked), hook, summary, severity score |
+| Audit | leadId, url, status, raw (json, incl. signals + hiring), lighthouseMobile/Desktop (json), problems (json ranked), hook, summary, severity score, needs (json), fit (json) |
 | Notification / NotificationPreference | userId, type, title, body, link, readAt / type, inApp, push, telegram |
 | PushSubscription | userId, endpoint, p256dh, auth |
 | DoNotContact | userId, value (email/domain/phone), kind, reason |
@@ -193,10 +193,13 @@ n8n automation, QA & testing), not only SEO. Goal: surface leads that actually n
 services and can pay. Done in this order:
 - [x] Prompts follow the profile: `$seller` (business name + services from Settings → Profile)
       replaces the hard-coded "freelance SEO & web developer"; outreach pitches the single best-fit service
-- [ ] Service-need detection: cheap homepage signals (tech stack/CMS age, store platform, app-store
-      links, chat/booking, analytics & ad pixels, security headers, careers page hiring devs) → per-service
-      opportunities with reason + rough deal size
-- [ ] New score: need · ability to pay · intent · reachability · engagement (replaces "more problems = better")
+- [x] Service-need detection (`audit/signals.py`, `audit/needs.py`): homepage signals (tech stack,
+      store, app-store links, chat/booking, analytics & ad pixels, security headers, careers page read
+      for tech roles) → per-service needs (level + reasons) and fit (budget, intent); bot-blocked sites
+      (401/403/429) aren't treated as broken; Audit tab "Service opportunities"; leads filter "Needs service";
+      Settings → Profile "Services you sell"; n8n audit API returns needs/fit
+- [x] New score: need 30 · can afford 20 · buying signals 15 · contact 10 · engagement 15 · niche 10
+- [ ] Rough deal-size estimate per need (later — needs the user's price list)
 - [ ] Social media audit: from their own site (missing/broken/mismatched links, OG tags), YouTube Data
       API (free), and assisted mode for Instagram/Facebook/LinkedIn/TikTok (user pastes profile text or
       screenshot → AI finds issues; no scraping) → Social score + issues + hook
@@ -207,10 +210,16 @@ services and can pay. Done in this order:
 
 ## Current status (2026-10-30)
 
-Phases 1–6 are done; Phase 7 is in progress (prompts now follow the profile). Checks:
-`npm run typecheck`, `npm run lint`, 63 Vitest tests, 23 pytest tests, ruff — all green.
-**Action for the user:** fill in Settings → Profile → business name and services, since every AI
-prompt is now built from them.
+Phases 1–6 are done. Phase 7 is in progress: prompts follow the profile, service-need
+detection and the new score are done (branch `phase-7-agency-fit`). Checks: `npm run typecheck`,
+`npm run lint`, 65 Vitest tests, 28 pytest tests, ruff — all green. The new signals were also
+checked against live sites.
+**Actions for the user:**
+- Run migration `20261030120000_service_needs`: start Docker Desktop, `npm run services:up`, then
+  `cd packages/db && npx prisma migrate deploy`. It was written by hand because Docker was off.
+- Fill in Settings → Profile → business name, description, and tick **Services you sell**.
+- Re-run audits (Force) on existing leads to get needs/fit; until then their score uses severity.
+Next: social media audit, then fast triage, then agency lead sources.
 
 **Open items**
 - [ ] AI keys: a Gemini key is saved and set as default, but Google answers "free tier is not

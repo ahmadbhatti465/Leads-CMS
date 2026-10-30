@@ -12,6 +12,7 @@ export const leadFiltersSchema = z.object({
   tag: one,
   niche: one,
   country: one,
+  need: one,
   minScore: z.preprocess((v) => (Array.isArray(v) ? v[0] : v), z.coerce.number().int().min(0).max(100).optional()).catch(undefined),
   contacted: z.preprocess((v) => (Array.isArray(v) ? v[0] : v), z.enum(["7d", "30d", "never", "stale"]).optional()).catch(undefined),
   followUp: z.preprocess((v) => (Array.isArray(v) ? v[0] : v), z.enum(["overdue", "today", "week", "none"]).optional()).catch(undefined),
@@ -55,6 +56,7 @@ export function buildLeadWhere(
   if (f.tag) and.push({ tags: { some: { tagId: f.tag } } });
   if (f.niche) and.push({ niche: { equals: f.niche, mode: "insensitive" } });
   if (f.country) and.push({ country: { equals: f.country, mode: "insensitive" } });
+  if (f.need) and.push({ needs: { has: f.need } });
   if (f.minScore !== undefined) and.push({ score: { gte: f.minScore } });
 
   if (f.contacted === "7d") and.push({ lastContactedAt: { gte: new Date(now.getTime() - 7 * DAY) } });

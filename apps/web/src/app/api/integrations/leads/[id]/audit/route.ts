@@ -34,7 +34,7 @@ export const POST = integrationRouteWithId(
     }
     const auditId = (done as { auditId?: string } | null)?.auditId;
     const audit = auditId
-      ? await prisma.audit.findUnique({ where: { id: auditId }, select: { id: true, url: true, status: true, severity: true, summary: true, hook: true, problems: true } })
+      ? await prisma.audit.findUnique({ where: { id: auditId }, select: { id: true, url: true, status: true, severity: true, summary: true, hook: true, problems: true, needs: true, fit: true } })
       : null;
     return NextResponse.json({ ...(done ?? {}), progress, audit });
   },

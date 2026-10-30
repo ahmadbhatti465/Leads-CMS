@@ -322,23 +322,40 @@ as rules.
    structure and skipped heading levels, canonical, noindex (meta or header), mobile viewport,
    `lang`, images missing alt text, Open Graph tags, schema.org markup (JSON-LD/microdata),
    favicon, word count, social links found on the site.
+   **Business signals** (`signals.py`, matched on code/asset paths, not page text): tech stack
+   (WordPress, Wix, Shopify, Next.js, old jQuery…), online store, analytics, ad pixels (Meta,
+   Google Ads, TikTok, LinkedIn), chat widgets, booking/ordering tools, App Store / Play links,
+   careers page, enquiry forms, footer copyright year, mixed content, missing security headers,
+   site size, multiple locations/languages.
+   A homepage answering 401/403/429 is **bot-blocked**, not broken: the audit stops with "the site
+   blocks automated checks", and no problems or needs are invented.
 3. **Site checks, in parallel:** HTTPS and http→https redirect / SSL errors, robots.txt (and
    whether it blocks everything), sitemap.xml, **broken links** (up to 50, HEAD then GET; bot
    blocks like 403/429 are not counted as broken), **image sizes** (flags >300 KB), and whether
-   the lead's **social profiles** load.
+   the lead's **social profiles** load, and the **careers page** (if linked) is read for tech roles
+   (React/Flutter/DevOps/QA/ML… developer).
 4. **Lighthouse** (`lighthouse.py`): the free Lighthouse CLI runs headless Chrome twice
    (mobile, desktop) in a worker thread; only scores, key metrics (LCP, FCP, TBT, CLS, speed
    index), top speed opportunities and failed SEO audits are kept.
 5. **Rule-based problems** (`rules.py`): turns the findings into a ranked list (high / medium /
    low impact) with a fix for each, plus a **severity score 0–100** (more problems = bigger
    opportunity). This works with **no AI key at all**.
-6. **AI rewrite (optional):** if a key is set, the audit agent rewrites the problems in plain,
+6. **Service needs & fit** (`needs.py`, free): maps everything above onto the agency's nine
+   services (web, e-commerce, mobile, AI, n8n automation, cloud/DevOps, marketing/SEO, UI/UX,
+   QA). Each need has a level (high/medium/low) and the reasons, e.g. *Mobile Apps — high —
+   "Hiring: flutter developer"*. **Fit** scores *can afford it* (store, ad spend, careers page,
+   size, multiple locations) and *buying signals* (hiring tech roles weighs most, then ads), 0–100
+   each. All needs are stored. Settings → Profile → **Services you sell** filters them wherever
+   they're used, so changing what you sell needs no re-audit.
+7. **AI rewrite (optional):** if a key is set, the audit agent rewrites the problems in plain,
    jargon-free English, re-ranks them by business impact and writes a one-sentence outreach
-   **hook**.
+   **hook**. It also sees the top needs, so fixes are phrased as your services, and script
+   writers get a "best-fit services to pitch" line.
 
-The web app saves everything to the `Audit` table, fills the lead's empty "Problem found" with
-the top 3 problems, shows it on the **Audit tab** (score rings, hook with copy, problems,
-details), and can export it as a **PDF** (`/api/leads/{id}/audit/pdf`, built with
+The web app saves everything to the `Audit` table (`needs`, `fit` included) and copies the
+high/medium need keys to `Lead.needs`. It fills the lead's empty "Problem found" with the top 3
+problems, and shows everything on the **Audit tab**: score rings, hook with copy, **Service
+opportunities** (meters + needs with reasons), problems, and details including business signals. It and can export it as a **PDF** (`/api/leads/{id}/audit/pdf`, built with
 @react-pdf/renderer) to attach to your own emails.
 
 ### 6.7 Embeddings and memory
@@ -482,16 +499,21 @@ current step due at the next working time.
 
 | Part | Max | From |
 |---|---|---|
-| Opportunity | 35 | audit severity × 0.35 (or 10 if you noted a problem without an audit) |
-| Contact data | 20 | email 7, phone 5, website 5, socials up to 3 |
-| Engagement | 30 | replies, answered calls, meetings, positive replies |
-| Niche fit | 15 | niche matches one of your preferred niches (Settings → Profile) |
+| Need | 30 | strongest need for a service you sell: high 24 / medium 14 / low 4, +3 per extra high/medium need. Older audits without service detection: severity × 0.3; a noted problem without an audit: 8 |
+| Can afford it | 20 | audit fit budget × 0.2 |
+| Buying signals | 15 | audit fit intent × 0.15 |
+| Contact data | 10 | email 4, phone 3, website 2, any social 1 |
+| Engagement | 15 | replies, answered calls, meetings, positive replies |
+| Niche fit | 10 | niche matches one of your preferred niches (Settings → Profile) |
 
-A firm "no" or unsubscribe caps the score at 10; a won deal is 100. Each score comes with a
-one-line reason, e.g. *"Positive reply (+20), contact data (+18), preferred niche (+15)"*.
+So a growing business that needs what you sell and is hiring/spending outranks a tiny site with
+lots of problems. A firm "no" or unsubscribe caps the score at 10; a won deal is 100. Each score
+comes with a one-line reason, e.g. *"Needs Mobile Apps +1 more (+27), can afford it (+12), buying
+signals (+12)"*. Saving your profile rescores every lead.
 `src/lib/rescore.ts` recalculates after saving/moving a lead, logging activity, Mark as sent,
 reply classification, audits and imports — and the worker rescores everyone every 6 hours.
-Sort or filter the leads table by score.
+Sort or filter the leads table by score, or by **Needs service** (uses `Lead.needs`); each row
+shows the services the lead needs under its score.
 
 ---
 

@@ -183,12 +183,13 @@ model Settings {
   optOutFooterText    String   @default("If this isn't relevant, just reply \"no thanks\" and I won't email again.")
   defaultCountry      String   @default("PK")
   preferredNiches     String[] @default([])
+  offeredServices     String[] @default([]) // service keys we sell (web, mobile, ai…); empty = all
 
   // Time
-  timezone       String @default("Asia/Karachi")
-  workStartHour  Int    @default(9)
-  workEndHour    Int    @default(18)
-  workDays       Int[]  @default([1, 2, 3, 4, 5, 6]) // 0 = Sunday
+  timezone      String @default("Asia/Karachi")
+  workStartHour Int    @default(9)
+  workEndHour   Int    @default(18)
+  workDays      Int[]  @default([1, 2, 3, 4, 5, 6]) // 0 = Sunday
 
   // AI
   defaultProvider  AiProvider @default(ANTHROPIC)
@@ -204,14 +205,14 @@ model Settings {
   digestLastSentOn String? // yyyy-mm-dd (user's timezone) — prevents double digests
 
   // Integrations (n8n etc.)
-  integrationTokenHash  String? @unique // sha256 of the API token; the token itself is shown once
-  integrationTokenLast4 String?
+  integrationTokenHash   String?   @unique // sha256 of the API token; the token itself is shown once
+  integrationTokenLast4  String?
   integrationTokenUsedAt DateTime?
-  webhookUrl            String?
-  webhookSecretEnc      String? // HMAC signing secret (encrypted)
-  webhookEvents         String[] @default([])
-  quietStart       String? // HH:mm
-  quietEnd         String? // HH:mm
+  webhookUrl             String?
+  webhookSecretEnc       String? // HMAC signing secret (encrypted)
+  webhookEvents          String[]  @default([])
+  quietStart             String? // HH:mm
+  quietEnd               String? // HH:mm
 
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
@@ -256,9 +257,9 @@ model PipelineStage {
 }
 
 model Lead {
-  id              String    @id @default(cuid())
+  id              String         @id @default(cuid())
   userId          String
-  user            User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  user            User           @relation(fields: [userId], references: [id], onDelete: Cascade)
   name            String
   firstName       String?
   company         String?
@@ -273,19 +274,20 @@ model Lead {
   notes           String?
   problemFound    String?
   research        Json? // cached website research (AI)
+  needs           String[]       @default([]) // services the latest audit says they need (high/medium)
   researchedAt    DateTime?
-  score           Int       @default(0)
+  score           Int            @default(0)
   scoreReason     String?
-  dealValue       Decimal?  @db.Decimal(12, 2)
+  dealValue       Decimal?       @db.Decimal(12, 2)
   stageId         String?
   stage           PipelineStage? @relation(fields: [stageId], references: [id], onDelete: SetNull)
-  stageOrder      Float     @default(0) // position within a Kanban column
+  stageOrder      Float          @default(0) // position within a Kanban column
   nextFollowUpAt  DateTime?
   lastContactedAt DateTime?
-  customValues    Json      @default("{}")
+  customValues    Json           @default("{}")
   deletedAt       DateTime?
-  createdAt       DateTime  @default(now())
-  updatedAt       DateTime  @updatedAt
+  createdAt       DateTime       @default(now())
+  updatedAt       DateTime       @updatedAt
 
   socials      LeadSocial[]
   tags         LeadTag[]
@@ -361,26 +363,26 @@ model LeadTag {
 
 /// One item on a lead's unified timeline.
 model Interaction {
-  id             String          @id @default(cuid())
+  id             String                      @id @default(cuid())
   leadId         String
-  lead           Lead            @relation(fields: [leadId], references: [id], onDelete: Cascade)
+  lead           Lead                        @relation(fields: [leadId], references: [id], onDelete: Cascade)
   type           InteractionType
-  direction      Direction       @default(NONE)
+  direction      Direction                   @default(NONE)
   platform       String? // e.g. gmail, instagram, linkedin, phone
   subject        String?
   body           String?
   outcome        String? // call outcome, stage change "from → to", etc.
   url            String? // Loom link etc.
-  meta           Json            @default("{}")
+  meta           Json                        @default("{}")
   classification ReplyClass?
   scriptId       String?
   templateId     String?
   sequenceStepId String?
   variant        String? // "A" | "B"
-  occurredAt     DateTime        @default(now())
+  occurredAt     DateTime                    @default(now())
   embedding      Unsupported("vector(384)")?
-  createdAt      DateTime        @default(now())
-  updatedAt      DateTime        @updatedAt
+  createdAt      DateTime                    @default(now())
+  updatedAt      DateTime                    @updatedAt
 
   @@index([leadId, occurredAt])
   @@index([type, direction, occurredAt])
@@ -519,6 +521,8 @@ model Audit {
   summary           String?
   hook              String?
   severity          Int? // 0–100, higher = more problems
+  needs             Json? // [{ service, level, reasons[] }] — every service, filtered by Settings.offeredServices at use
+  fit               Json? // { budget, intent, signals[] }
   error             String?
   createdAt         DateTime  @default(now())
   updatedAt         DateTime  @updatedAt

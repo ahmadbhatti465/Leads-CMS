@@ -19,6 +19,7 @@ import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { getSettings, requireUserId } from "@/lib/session";
 import { daysFromNow, formatDate, relativeTime, toDateInput } from "@/lib/time";
+import { offeredNeeds, type Fit, type ServiceNeed } from "@/lib/services";
 
 export async function generateMetadata({ params }: PageProps<"/leads/[id]">): Promise<Metadata> {
   const { id } = await params;
@@ -105,6 +106,8 @@ export default async function LeadPage({ params }: PageProps<"/leads/[id]">) {
         mobile: a.lighthouseMobile as AuditView["mobile"],
         desktop: a.lighthouseDesktop as AuditView["desktop"],
         raw: a.raw as AuditView["raw"],
+        needs: offeredNeeds(a.needs as ServiceNeed[] | null, settings.offeredServices),
+        fit: a.fit as Fit | null,
       }
     : null;
 

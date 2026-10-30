@@ -27,6 +27,7 @@ import { Input } from "@/components/ui/input";
 import { Checkbox } from "@/components/ui/misc";
 import { NativeSelect } from "@/components/ui/native-select";
 import { downloadText } from "@/lib/download";
+import { serviceLabel } from "@/lib/services";
 import { formatDate, relativeTime } from "@/lib/time";
 import { cn } from "@/lib/utils";
 import { bulkSetStage, bulkTag, deleteLeads } from "./actions";
@@ -44,6 +45,7 @@ export type LeadRow = {
   city: string | null;
   score: number;
   scoreReason: string | null;
+  needs: string[];
   lastContactedAt: string | null;
   nextFollowUpAt: string | null;
   createdAt: string;
@@ -95,6 +97,7 @@ export function LeadsTable({
   stages,
   tags,
   niches,
+  services,
   countries,
   sequences,
 }: {
@@ -106,6 +109,7 @@ export function LeadsTable({
   stages: Option[];
   tags: Option[];
   niches: string[];
+  services: readonly { key: string; label: string }[];
   countries: string[];
   sequences: { id: string; name: string }[];
 }) {
@@ -175,7 +179,16 @@ export function LeadsTable({
       {
         id: "score",
         header: () => <SortHeader label="Score" field="score" />,
-        cell: ({ row: { original: l } }) => <ScoreBadge score={l.score} reason={l.scoreReason} />,
+        cell: ({ row: { original: l } }) => (
+          <div className="min-w-24">
+            <ScoreBadge score={l.score} reason={l.scoreReason} />
+            {l.needs.length > 0 && (
+              <div className="mt-1 max-w-40 truncate text-xs text-muted-foreground" title={l.needs.map(serviceLabel).join(", ")}>
+                Needs {l.needs.map(serviceLabel).join(", ")}
+              </div>
+            )}
+          </div>
+        ),
       },
       {
         id: "niche",
@@ -226,7 +239,7 @@ export function LeadsTable({
 
   const selectedIds = Object.keys(selection).filter((k) => selection[k]);
   const pages = Math.max(1, Math.ceil(total / pageSize));
-  const activeFilters = ["q", "stage", "tag", "niche", "country", "minScore", "contacted", "followUp"].filter((k) => params.get(k));
+  const activeFilters = ["q", "stage", "tag", "niche", "country", "need", "minScore", "contacted", "followUp"].filter((k) => params.get(k));
 
   async function runBulk(fn: () => Promise<{ ok: boolean; message?: string; error?: string }>) {
     setBusy(true);
@@ -261,7 +274,7 @@ export function LeadsTable({
   return (
     <div className="grid gap-4">
       {/* Filters */}
-      <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-4 xl:grid-cols-8">
+      <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-4 xl:grid-cols-10">
         <div className="relative sm:col-span-2 lg:col-span-4 xl:col-span-2">
           <Search className="pointer-events-none absolute top-1/2 left-2.5 size-4 -translate-y-1/2 text-muted-foreground" />
           <Input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Search name, company, email, phone…" className="pl-8" aria-label="Search leads" />
@@ -295,6 +308,14 @@ export function LeadsTable({
           {countries.map((c) => (
             <option key={c} value={c}>
               {c}
+            </option>
+          ))}
+        </NativeSelect>
+        <NativeSelect aria-label="Needs service" value={params.get("need") ?? ""} onChange={(e) => set({ need: e.target.value || null })}>
+          <option value="">Any service need</option>
+          {services.map((sv) => (
+            <option key={sv.key} value={sv.key}>
+              Needs {sv.label}
             </option>
           ))}
         </NativeSelect>

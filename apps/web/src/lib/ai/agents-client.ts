@@ -133,6 +133,7 @@ export function profilePayload(s: {
   myName: string | null;
   businessName: string | null;
   services: string | null;
+  offeredServices: string[];
   pastResults: string | null;
   portfolioLinks: string[];
   bookingLink: string | null;
@@ -142,6 +143,7 @@ export function profilePayload(s: {
     my_name: s.myName,
     business_name: s.businessName,
     services: s.services,
+    offered_services: s.offeredServices,
     past_results: s.pastResults,
     portfolio_links: s.portfolioLinks,
     booking_link: s.bookingLink,
@@ -150,7 +152,7 @@ export function profilePayload(s: {
 }
 
 /** Compact audit data passed to the writing agents. */
-export function auditDigest(audit: { url: string; problems: Prisma.JsonValue; hook: string | null; summary: string | null; lighthouseMobile: Prisma.JsonValue; lighthouseDesktop: Prisma.JsonValue } | null) {
+export function auditDigest(audit: { url: string; problems: Prisma.JsonValue; hook: string | null; summary: string | null; lighthouseMobile: Prisma.JsonValue; lighthouseDesktop: Prisma.JsonValue; needs?: Prisma.JsonValue } | null) {
   if (!audit) return null;
   const scores = (lh: Prisma.JsonValue) => ((lh as { scores?: Record<string, number | null> } | null)?.scores ?? {}) as Record<string, number | null>;
   const m = scores(audit.lighthouseMobile);
@@ -164,5 +166,6 @@ export function auditDigest(audit: { url: string; problems: Prisma.JsonValue; ho
       desktop_performance: scores(audit.lighthouseDesktop).performance ?? null,
       seo: m.seo ?? null,
     },
+    needs: (audit.needs as unknown[] | null | undefined) ?? [],
   };
 }

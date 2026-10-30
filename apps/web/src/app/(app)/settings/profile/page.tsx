@@ -1,5 +1,6 @@
 import type { Metadata } from "next";
 import { getSettings, requireUserId } from "@/lib/session";
+import { isServiceKey } from "@/lib/services";
 import { ProfileForm } from "./profile-form";
 
 export const metadata: Metadata = { title: "Profile settings" };
@@ -17,6 +18,7 @@ export default async function ProfileSettingsPage() {
         pastResults: s.pastResults ?? "",
         bookingLink: s.bookingLink ?? "",
         preferredNiches: s.preferredNiches.join(", "),
+        offeredServices: s.offeredServices.filter(isServiceKey),
       }}
     />
   );

@@ -12,6 +12,7 @@ import httpx
 from bs4 import BeautifulSoup
 
 from .. import fetch
+from .signals import detect_signals, tech_roles
 
 SOCIAL_HOSTS = {
     "instagram.com": "instagram",
@@ -117,6 +118,7 @@ def analyze_html(html: str, url: str, headers: dict[str, str]) -> dict[str, Any]
         "word_count": len(text.split()),
         "html_bytes": len(html.encode("utf-8", errors="ignore")),
         "favicon": bool(head.find("link", rel=lambda v: v and "icon" in " ".join(v if isinstance(v, list) else [v]).lower())),
+        "signals": detect_signals(soup, html, url, headers),
     }
 
 
@@ -205,6 +207,20 @@ async def check_site_files(http: httpx.AsyncClient, base: str) -> dict[str, Any]
         except Exception:  # noqa: BLE001
             continue
     return out
+
+
+async def check_hiring(http: httpx.AsyncClient, careers_url: str | None) -> dict[str, Any]:
+    """Reads their own careers page (if linked) for tech roles — the strongest buying signal."""
+    if not careers_url:
+        return {}
+    try:
+        page = await fetch.fetch_page(http, careers_url)
+    except Exception:  # noqa: BLE001 — best effort
+        return {"url": careers_url, "roles": {}}
+    if page.status >= 400:
+        return {"url": careers_url, "roles": {}}
+    text = " ".join(BeautifulSoup(page.text, "lxml").get_text(" ").split())
+    return {"url": careers_url, "roles": tech_roles(text)}
 
 
 async def check_https(http: httpx.AsyncClient, url: str) -> dict[str, Any]:

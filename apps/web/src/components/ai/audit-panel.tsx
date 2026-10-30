@@ -9,6 +9,7 @@ import { Button } from "@/components/ui/button";
 import { Card, CardAction, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Switch } from "@/components/ui/switch";
 import { useAgentTask } from "@/hooks/use-agent-task";
+import { serviceLabel, type Fit, type ServiceNeed } from "@/lib/services";
 import { cn } from "@/lib/utils";
 import { AiBadge, ProgressLog } from "./ai-ui";
 
@@ -33,6 +34,8 @@ export type AuditView = {
   mobile: Lighthouse;
   desktop: Lighthouse;
   raw: Record<string, unknown> | null;
+  needs: ServiceNeed[];
+  fit: Fit | null;
 };
 
 const IMPACT_STYLE = {
@@ -95,6 +98,68 @@ function Check({ ok, label, detail }: { ok: boolean | null | undefined; label: s
   );
 }
 
+function Meter({ label, value, hint }: { label: string; value: number; hint: string }) {
+  return (
+    <div>
+      <div className="flex justify-between text-xs">
+        <span className="font-medium">{label}</span>
+        <span className="text-muted-foreground">{value}/100</span>
+      </div>
+      <div className="mt-1 h-2 rounded-full bg-muted" role="meter" aria-label={label} aria-valuenow={value} aria-valuemin={0} aria-valuemax={100}>
+        <div className="h-2 rounded-full bg-primary" style={{ width: `${value}%` }} />
+      </div>
+      <p className="mt-1 text-[11px] text-muted-foreground">{hint}</p>
+    </div>
+  );
+}
+
+function Opportunities({ needs, fit }: { needs: ServiceNeed[]; fit: Fit | null }) {
+  return (
+    <Card>
+      <CardHeader>
+        <CardTitle>Service opportunities</CardTitle>
+        <CardDescription>Which of your services this business needs, and whether they look ready to buy. Rule-based and free.</CardDescription>
+      </CardHeader>
+      <CardContent className="grid gap-5">
+        {fit && (
+          <div className="grid gap-4 sm:grid-cols-2">
+            <Meter label="Can afford it" value={fit.budget} hint="Online store, paid ads, careers page, size" />
+            <Meter label="Buying signals" value={fit.intent} hint="Hiring tech roles, running ads" />
+            {fit.signals.length > 0 && (
+              <div className="flex flex-wrap gap-1 sm:col-span-2">
+                {fit.signals.map((sg) => (
+                  <Badge key={sg} variant="outline" className="text-[11px] font-normal">
+                    {sg}
+                  </Badge>
+                ))}
+              </div>
+            )}
+          </div>
+        )}
+        {needs.length ? (
+          <ul className="grid gap-3">
+            {needs.map((n) => (
+              <li key={n.service}>
+                <div className="flex items-center gap-2">
+                  <span className="text-sm font-medium">{serviceLabel(n.service)}</span>
+                  <span className={cn("rounded px-1.5 py-px text-[10px] font-semibold uppercase", IMPACT_STYLE[n.level])}>{n.level}</span>
+                </div>
+                <ul className="mt-0.5 list-disc pl-5 text-sm text-muted-foreground">
+                  {n.reasons.map((r) => (
+                    <li key={r}>{r}</li>
+                  ))}
+                </ul>
+              </li>
+            ))}
+          </ul>
+        ) : (
+          <p className="text-sm text-muted-foreground">No clear need found for the services you sell.</p>
+        )}
+      </CardContent>
+    </Card>
+  );
+}
+
 function RawChecks({ raw }: { raw: Record<string, unknown> }) {
   const page = (raw.page ?? {}) as Record<string, unknown>;
   const https = (raw.https ?? {}) as Record<string, unknown>;
@@ -102,8 +167,41 @@ function RawChecks({ raw }: { raw: Record<string, unknown> }) {
   const links = (raw.links ?? {}) as { checked?: number; broken?: { url: string; status: unknown }[] };
   const images = (raw.images ?? {}) as { large?: { url: string; kb: number }[] };
   const socials = (raw.socials ?? {}) as Record<string, { url: string; resolves: boolean | null }>;
+  const sig = (raw.signals ?? null) as Record<string, unknown> | null;
+  const hiring = (raw.hiring ?? {}) as { url?: string; roles?: Record<string, string[]> };
+  const list = (v: unknown) => (Array.isArray(v) && v.length ? (v as string[]).join(", ") : "none found");
   return (
     <div className="grid gap-2">
+      {sig && (
+        <Section title="Business signals">
+          <Check ok={null} label="Tech stack" detail={list(sig.tech)} />
+          <Check ok={!!sig.ecommerce} label="Online store" detail={(sig.store as string) ?? (sig.ecommerce ? "cart/checkout found" : "no")} />
+          <Check ok={Array.isArray(sig.analytics) && sig.analytics.length > 0} label="Analytics" detail={list(sig.analytics)} />
+          <Check ok={null} label="Ad pixels" detail={list(sig.ad_pixels)} />
+          <Check ok={Array.isArray(sig.chat) && sig.chat.length > 0} label="Chat" detail={list(sig.chat)} />
+          <Check ok={null} label="Booking / ordering" detail={list(sig.booking)} />
+          <Check ok={null} label="Mobile app" detail={Object.keys((sig.app_links as object) ?? {}).join(", ") || "none linked"} />
+          <Check
+            ok={null}
+            label="Careers page"
+            detail={
+              hiring.url ? (
+                <a href={hiring.url} target="_blank" rel="noreferrer" className="hover:underline">
+                  {Object.values(hiring.roles ?? {}).flat().join(", ") || "no tech roles found"}
+                </a>
+              ) : (
+                "none linked"
+              )
+            }
+          />
+          <Check ok={!sig.copyright_year || Number(sig.copyright_year) >= new Date().getFullYear() - 1} label="Footer year" detail={String(sig.copyright_year ?? "not found")} />
+          <Check
+            ok={Array.isArray(sig.missing_security_headers) && sig.missing_security_headers.length === 0}
+            label="Security headers"
+            detail={Array.isArray(sig.missing_security_headers) && sig.missing_security_headers.length ? `missing ${list(sig.missing_security_headers)}` : ""}
+          />
+        </Section>
+      )}
       <Section title="On-page SEO">
         <Check ok={!!page.title} label="Title" detail={page.title ? `“${page.title}” (${page.title_length} chars)` : "missing"} />
         <Check ok={!!page.meta_description} label="Meta description" detail={page.meta_description ? `${page.meta_description_length} chars` : "missing"} />
@@ -281,6 +379,8 @@ export function AuditPanel({ leadId, hasWebsite, audit }: { leadId: string; hasW
           {audit.summary && <p className="text-sm">{audit.summary}</p>}
         </CardContent>
       </Card>
+
+      {(audit.fit || audit.needs.length > 0) && <Opportunities needs={audit.needs} fit={audit.fit} />}
 
       {audit.problems.length > 0 && (
         <Card>

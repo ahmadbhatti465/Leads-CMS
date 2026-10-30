@@ -1,8 +1,11 @@
 import pytest
+from bs4 import BeautifulSoup
 
 from app.audit.checks import analyze_html
 from app.audit.lighthouse import summarize
+from app.audit.needs import fit, offered, service_needs
 from app.audit.rules import rule_problems, severity
+from app.audit.signals import detect_signals, tech_roles
 from app.context import history_block, seller
 from app.llm import LangChainRunner, explain_error
 from app.pricing import estimate_cost
@@ -169,3 +172,70 @@ def test_every_prompt_fills_seller():
     for path in PROMPTS_DIR.glob("*.md"):
         text = prompt(path.stem, seller=me, platform="Instagram")
         assert "$seller" not in text and "freelance SEO" not in text, path.name
+
+
+STORE_HTML = """
+<html><head><title>Bloom Florist</title>
+<script src="https://cdn.shopify.com/s/files/theme.js"></script>
+<script>fbq('init', '123');</script>
+<script src="/js/jquery-1.12.4.min.js"></script>
+<link rel="alternate" hreflang="ur" href="/ur">
+</head><body>
+<a href="/collections/all">Shop</a> <a href="/careers">Join our team</a>
+<a href="https://apps.apple.com/app/bloom/id1">App Store</a>
+<form><input name="email"></form>
+<button>Add to cart</button>
+<img src="http://bloom.example/old.png">
+<footer>© 2019 Bloom Florist · our locations</footer>
+</body></html>
+"""
+
+
+def test_detect_signals():
+    s = detect_signals(BeautifulSoup(STORE_HTML, "lxml"), STORE_HTML, "https://bloom.example/", {"Strict-Transport-Security": "max-age=1"})
+    assert s["store"] == "Shopify" and s["ecommerce"] is True
+    assert s["ad_pixels"] == ["Meta Pixel"] and s["analytics"] == []
+    assert s["jquery_old"] is True and s["copyright_year"] == 2019
+    assert s["careers_url"] == "https://bloom.example/careers"
+    assert s["app_links"] == {"ios": "https://apps.apple.com/app/bloom/id1"}
+    assert s["multilingual"] is True and s["multi_location"] is True
+    assert s["mixed_content"] == 1
+    assert "HSTS" not in s["missing_security_headers"] and "Content-Security-Policy" in s["missing_security_headers"]
+
+
+def test_tech_roles():
+    roles = tech_roles("We're hiring a Senior Flutter Developer and a QA automation tester. Said the chair.")
+    assert roles["mobile"] == ["flutter developer"]
+    assert "qa" in roles and "ai" not in roles
+
+
+def test_service_needs_and_fit():
+    raw = {
+        "page": {"mobile_viewport": True, "title": "x", "meta_description": "y", "h1": ["z"], "has_schema": True, "forms": 1},
+        "files": {"sitemap": "s"},
+        "https": {"https": True},
+        "signals": {"ecommerce": True, "store": "Shopify", "ad_pixels": ["Meta Pixel"], "analytics": [], "chat": [], "booking": [], "app_links": {}, "forms": 1},
+        "hiring": {"roles": {"mobile": ["flutter developer"]}},
+        "lighthouse": {"mobile": {"scores": {"performance": 35, "seo": 95, "accessibility": 90}}},
+    }
+    needs = {n.service: n for n in service_needs(raw)}
+    assert needs["mobile"].level == "high" and "Hiring: flutter developer" in needs["mobile"].reasons
+    assert needs["ecommerce"].level == "medium"
+    assert needs["marketing"].level == "high"  # pays for ads on a slow page + no analytics
+    assert "cloud" not in needs
+    f = fit(raw)
+    assert f.intent >= 85 and f.budget >= 60
+    only_web = offered(list(needs.values()), Profile(offered_services=["web"]))
+    assert {n.service for n in only_web} <= {"web"}
+    assert service_needs({"error": "down"})[0].service == "web" and fit({"error": "down"}).budget == 0
+
+
+def test_signals_ignore_words_in_text():
+    html = "<html><body><p>WooCommerce and Magento news: proceed to checkout faster with HubSpot.</p></body></html>"
+    s = detect_signals(BeautifulSoup(html, "lxml"), html, "https://news.example/", {})
+    assert s["tech"] == [] and s["ecommerce"] is False and s["chat"] == []
+
+
+def test_blocked_site_is_not_a_need():
+    raw = {"blocked": True, "error": "The site blocks automated checks (HTTP 429)."}
+    assert service_needs(raw) == [] and rule_problems(raw) == [] and fit(raw).budget == 0

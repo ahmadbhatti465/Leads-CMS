@@ -30,6 +30,8 @@ def rule_problems(raw: dict[str, Any]) -> list[Problem]:
     def add(title: str, detail: str, impact: str, category: str, fix: str) -> None:
         out.append(Problem(title=title, detail=detail, impact=impact, category=category, fix=fix))  # type: ignore[arg-type]
 
+    if raw.get("blocked"):
+        return out
     if raw.get("error"):
         add("Website didn't load", raw["error"], "high", "other", "Fix hosting/DNS so the site loads reliably.")
         return out

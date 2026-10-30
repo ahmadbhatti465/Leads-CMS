@@ -9,6 +9,7 @@ from typing import Any
 
 from . import embeddings
 from .audit import run_audit
+from .audit.needs import fit, offered, service_needs
 from .audit.rules import rule_problems, scores_digest, severity
 from .context import build_context, history_block, lead_block, profile_block, research_block, seller
 from .llm import AgentError, AgentFailed, LLMRunner
@@ -31,6 +32,7 @@ from .schemas import (
     ResearchResult,
     ScriptOut,
     ScriptsRequest,
+    ServiceNeed,
     UsageEntry,
 )
 
@@ -65,7 +67,7 @@ async def research_agent(req: ResearchRequest, providers: list[ProviderConfig], 
 # ───────────── Audit ─────────────
 
 
-def _findings_for_llm(raw: dict[str, Any], problems: list) -> str:
+def _findings_for_llm(raw: dict[str, Any], problems: list, needs: list[ServiceNeed]) -> str:
     lh = raw.get("lighthouse") or {}
     page = raw.get("page") or {}
     compact = {
@@ -80,6 +82,7 @@ def _findings_for_llm(raw: dict[str, Any], problems: list) -> str:
         "h1": page.get("h1"),
         "schema_types": page.get("schema_types"),
         "word_count": page.get("word_count"),
+        "services_they_need": [f"[{n.level}] {n.service}: {'; '.join(n.reasons)}" for n in needs[:4]],
     }
     return json.dumps(compact, ensure_ascii=False, indent=1)
 
@@ -98,12 +101,15 @@ async def audit_agent(req: AuditRequest, providers: list[ProviderConfig], runner
         f"Found {len(problems)} issues on the site; the biggest is: {top.title.lower()}." if top else "No major issues found."
     )
     hook = f"I noticed {top.detail[0].lower() + top.detail[1:]}" if top else None
+    all_needs = service_needs(raw)
+    needs = offered(all_needs, req.profile)
+    lead_fit = fit(raw)
     usage: list[UsageEntry] = []
 
     if providers and not raw.get("error"):
         emit("Writing the plain-English problem list…")
         context = research_block(req.research)
-        user = (f"## ABOUT THE BUSINESS\n{context}\n\n" if context else "") + f"## AUDIT FINDINGS\n{_findings_for_llm(raw, problems)}"
+        user = (f"## ABOUT THE BUSINESS\n{context}\n\n" if context else "") + f"## AUDIT FINDINGS\n{_findings_for_llm(raw, problems, needs)}"
         try:
             insights, usage = await runner.structured(
                 agent="audit", schema=AuditInsights, system=prompt("audit", seller=seller(req.profile)), user=user, providers=providers, temperature=0.2
@@ -127,6 +133,8 @@ async def audit_agent(req: AuditRequest, providers: list[ProviderConfig], runner
         "severity": sev,
         "scores": scores_digest(raw),
         "error": raw.get("error"),
+        "needs": [n.model_dump() for n in all_needs],
+        "fit": lead_fit.model_dump(),
     }
     return result, usage, warnings
 

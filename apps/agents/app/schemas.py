@@ -39,10 +39,14 @@ class LeadInput(BaseModel):
     socials: dict[str, str] = Field(default_factory=dict)
 
 
+Service = Literal["web", "ecommerce", "mobile", "ai", "automation", "cloud", "marketing", "uiux", "qa"]
+
+
 class Profile(BaseModel):
     my_name: str | None = None
     business_name: str | None = None
     services: str | None = None
+    offered_services: list[Service] = Field(default_factory=list)  # empty = all
     past_results: str | None = None
     portfolio_links: list[str] = Field(default_factory=list)
     booking_link: str | None = None
@@ -149,6 +153,22 @@ class Problem(BaseModel):
     fix: str = Field(description="One-sentence fix idea, using one of the services the sender offers")
 
 
+class ServiceNeed(BaseModel):
+    """One service the lead appears to need, with the evidence (rule-based, free)."""
+
+    service: Service
+    level: Literal["high", "medium", "low"]
+    reasons: list[str] = Field(default_factory=list)
+
+
+class Fit(BaseModel):
+    """Can and will they buy? 0-100 each, with the signals behind it."""
+
+    budget: int = 0
+    intent: int = 0
+    signals: list[str] = Field(default_factory=list)
+
+
 class AuditInsights(BaseModel):
     problems: list[Problem] = Field(description="Problems ranked by business impact, most important first, max 10")
     summary: str = Field(description="2-3 sentence summary for the business owner, no jargon")
@@ -163,6 +183,7 @@ class AuditDigest(BaseModel):
     hook: str | None = None
     summary: str | None = None
     scores: dict[str, int | None] = Field(default_factory=dict)
+    needs: list[ServiceNeed] = Field(default_factory=list)
 
 
 class LoomSection(BaseModel):
