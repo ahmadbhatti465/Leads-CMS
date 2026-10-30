@@ -85,7 +85,7 @@ so team members can be added later.
 | Settings | userId (1:1), profile (myName, signature, services, offeredServices[], portfolioLinks, pastResults), bookingLink, youtubeApiKeyEnc/Last4, dailyEmailLimit, timezone (Asia/Karachi), workingHours, defaultCountry (PK), defaultProvider/model, agentOverrides (json), monthlyBudgetUsd, optOutFooterEnabled/Text, preferredNiches[], autoTriage, deepAuditMinScore, deepAuditAi, telegramChatId, telegramTokenEnc, digestTime, digestLastSentOn, quietHours, integrationTokenHash/Last4/UsedAt (n8n API token, SHA-256 only), webhookUrl, webhookSecretEnc, webhookEvents[] |
 | ApiKey | userId, provider (OPENAI/GEMINI/ANTHROPIC, unique per user), ciphertext, iv, tag, last4, lastTestedAt, lastTestOk |
 | PipelineStage | userId, name, key, order, color, isWon, isLost |
-| Lead | userId, name, firstName, company, email, phone, website, websiteDomain, country, city, niche, source, notes, problemFound, needs[] (service keys), triageRequestedAt, score, scoreReason, dealValue, stageId, nextFollowUpAt, lastContactedAt, customValues (json), deletedAt (soft delete) — indexes on (userId, stageId), email, phone, websiteDomain, nextFollowUpAt, score |
+| Lead | userId, name, firstName, company, email, phone, website, websiteDomain, country, city, niche, source, notes, problemFound, needs[] (service keys), triageRequestedAt, intentSignals[], sourceNeeds[], score, scoreReason, dealValue, stageId, nextFollowUpAt, lastContactedAt, customValues (json), deletedAt (soft delete) — indexes on (userId, stageId), email, phone, websiteDomain, nextFollowUpAt, score |
 | LeadSocial | leadId, platform (INSTAGRAM/FACEBOOK/LINKEDIN/X/TIKTOK/YOUTUBE/OTHER), url, resolves (bool?), checkedAt |
 | CustomField | userId, key, label, type (TEXT/NUMBER/DATE/URL/SELECT), options |
 | Tag / LeadTag | userId, name, color / leadId+tagId (PK) |
@@ -211,27 +211,35 @@ services and can pay. Done in this order:
       Lighthouse/AI, 4 parallel, DB as queue), rescores, sends strong ones (≥ Settings.deepAuditMinScore)
       to a `leadflow-audit` queue (concurrency 1, AI only if allowed) + Hot lead notification; bulk
       "Quick audit"; Audit.depth; settings in Outreach; lead page `?tab=`
-- [ ] Agency lead sources (official/free): HN "Who is hiring", remote-job RSS, Product Hunt API, company registries
+- [x] Agency lead sources (n8n, official HN search API, free): 05 "Who is hiring?" (companies hiring for roles
+      we offer → `intent` + `needs`), 06 Show HN launches (new startups with their own domain). `POST /leads`
+      accepts `intent`/`needs` → `Lead.intentSignals`/`sourceNeeds` → score via `applySourceSignals`
+      (tested on live data: 73 of 261 October posts matched). Skipped on purpose: We Work Remotely RSS
+      (7 of 25 posts link a company site, mostly recruiters), Product Hunt (needs a token; website links
+      are PH redirects that break duplicate detection), UK Companies House (no website/email/phone).
 
 ---
 
 ## Current status (2026-10-30)
 
-Phases 1–6 are done. Phase 7 is in progress: prompts follow the profile, service-need detection,
-the new score, the social media audit and fast triage are done (branch `phase-7-agency-fit`).
-Checks: `npm run typecheck`, `npm run lint`, 77 Vitest tests, 35 pytest tests, ruff, production
+Phases 1–7 are done (branch `phase-7-agency-fit`): prompts follow the profile, service-need
+detection, the new score, the social media audit, fast triage and agency lead sources.
+Checks: `npm run typecheck`, `npm run lint`, 80 Vitest tests, 35 pytest tests, ruff, production
 build — all green. Signals, the YouTube feed and quick-audit timing (0.6–4.5 s) were checked
 against live sites; the worker's import chain was checked to load under its real runtime flags.
 **Actions for the user:**
-- Run migrations `20261030120000_service_needs`, `20261030150000_social_audits` and
-  `20261030170000_triage`: start Docker Desktop, `npm run services:up`, then
-  `cd packages/db && npx prisma migrate deploy`. All three were written by hand because Docker was off.
+- Run migrations `20261030120000_service_needs`, `20261030150000_social_audits`,
+  `20261030170000_triage` and `20261030190000_source_signals`: start Docker Desktop,
+  `npm run services:up`, then `cd packages/db && npx prisma migrate deploy`. All four were written by
+  hand because Docker was off.
+- Import n8n workflows 05 and 06 (`integrations/n8n/README.md`); they were simulated against live
+  HN data but not yet run inside n8n.
 - Restart the worker (`npm run worker`): it now quick-audits every un-audited lead with a website
   (turn off in Settings → Outreach).
 - Optional: add a YouTube Data API key in Settings → Integrations.
 - Fill in Settings → Profile → business name, description, and tick **Services you sell**.
 - Re-run audits (Force) on existing leads to get needs/fit; until then their score uses severity.
-Next: agency lead sources (n8n workflows).
+Next ideas: deal-size estimate per need (needs a price list); PDF export of the social audit.
 
 **Open items**
 - [ ] AI keys: a Gemini key is saved and set as default, but Google answers "free tier is not

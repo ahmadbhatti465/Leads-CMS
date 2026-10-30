@@ -1,0 +1,262 @@
+{
+  "id": "lfHnWhoIsHiring05",
+  "name": "LeadFlow – Find companies hiring (HN Who is hiring, free)",
+  "active": false,
+  "settings": {
+    "executionOrder": "v1",
+    "timezone": "Asia/Karachi"
+  },
+  "nodes": [
+    {
+      "id": "6c2e9d41-0005-4b7a-8c05-000000000001",
+      "name": "Run now",
+      "type": "n8n-nodes-base.manualTrigger",
+      "typeVersion": 1,
+      "position": [
+        0,
+        0
+      ],
+      "parameters": {}
+    },
+    {
+      "id": "6c2e9d41-0005-4b7a-8c05-000000000002",
+      "name": "Monthly, 2nd at 10:00",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.2,
+      "position": [
+        0,
+        200
+      ],
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "months",
+              "monthsInterval": 1,
+              "triggerAtDayOfMonth": 2,
+              "triggerAtHour": 10
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "6c2e9d41-0005-4b7a-8c05-000000000003",
+      "name": "Search settings (edit me)",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        240,
+        100
+      ],
+      "parameters": {
+        "jsCode": "// ✏️ Edit these. One run = 2 calls to Hacker News' official search API (free, no key).\n// The monthly \"Ask HN: Who is hiring?\" thread lists hundreds of companies hiring right now.\n// A company hiring for a role you offer is a warm lead: pitch doing that work for them.\n\n// Services to look for (empty = all). Keys: web, ecommerce, mobile, ai, automation, cloud, marketing, uiux, qa\nconst SERVICES = [];\n// Only posts whose first line matches this (empty = anywhere). e.g. 'remote' or 'remote|uk|london|dubai'\nconst LOCATION_REGEX = '';\nconst LIMIT = 100; // max leads sent to LeadFlow per run\n\nreturn [{ json: { services: SERVICES, locationRegex: LOCATION_REGEX, limit: LIMIT } }];"
+      }
+    },
+    {
+      "id": "6c2e9d41-0005-4b7a-8c05-000000000004",
+      "name": "Find the hiring threads",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        480,
+        100
+      ],
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 3000,
+      "parameters": {
+        "method": "GET",
+        "url": "https://hn.algolia.com/api/v1/search_by_date",
+        "sendQuery": true,
+        "queryParameters": {
+          "parameters": [
+            {
+              "name": "tags",
+              "value": "story,author_whoishiring"
+            },
+            {
+              "name": "hitsPerPage",
+              "value": "10"
+            }
+          ]
+        },
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "User-Agent",
+              "value": "LeadFlow-n8n/1.0 (self-hosted CRM)"
+            }
+          ]
+        },
+        "options": {
+          "timeout": 30000
+        }
+      }
+    },
+    {
+      "id": "6c2e9d41-0005-4b7a-8c05-000000000005",
+      "name": "Pick the newest thread",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        720,
+        100
+      ],
+      "parameters": {
+        "jsCode": "// Newest \"Ask HN: Who is hiring?\" thread (the same account also posts \"Who wants to be hired?\").\nconst hit = ($input.first().json.hits ?? []).find((h) => /^Ask HN: Who is hiring\\?/i.test(h.title ?? ''));\nif (!hit) throw new Error('No \"Who is hiring?\" thread found — Hacker News search may be down; try again later.');\nreturn [{ json: { id: hit.objectID, title: hit.title } }];"
+      }
+    },
+    {
+      "id": "6c2e9d41-0005-4b7a-8c05-000000000006",
+      "name": "Get all job posts",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        960,
+        100
+      ],
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 5000,
+      "parameters": {
+        "method": "GET",
+        "url": "=https://hn.algolia.com/api/v1/items/{{ $json.id }}",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "User-Agent",
+              "value": "LeadFlow-n8n/1.0 (self-hosted CRM)"
+            }
+          ]
+        },
+        "options": {
+          "timeout": 60000
+        }
+      }
+    },
+    {
+      "id": "6c2e9d41-0005-4b7a-8c05-000000000007",
+      "name": "Convert to leads",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1200,
+        100
+      ],
+      "parameters": {
+        "jsCode": "const s = $('Search settings (edit me)').first().json;\nconst thread = { ...$input.first().json, title: $('Pick the newest thread').first().json.title };\n\n// Helpers (n8n Code nodes have no URL global).\nconst decode = (s) => String(s ?? '')\n  .replace(/&#x([0-9a-f]+);/gi, (_, h) => String.fromCodePoint(parseInt(h, 16)))\n  .replace(/&#(\\d+);/g, (_, d) => String.fromCodePoint(Number(d)))\n  .replace(/&quot;/g, '\"').replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&nbsp;/g, ' ').replace(/&amp;/g, '&');\nconst hostOf = (u) => ((/^https?:\\/\\/([^/?#:]+)/i.exec(u) ?? [])[1] ?? '').toLowerCase().replace(/^www\\./, '');\nconst plain = (html) => decode(String(html ?? '').replace(/<p>/gi, '\\n').replace(/<[^>]+>/g, ' ')).replace(/[ \\t]+/g, ' ').trim();\n\n// Job boards, ATS and file hosts: never the company's own site.\nconst NOT_COMPANY = /(^|\\.)(greenhouse\\.io|lever\\.co|ashbyhq\\.com|workable\\.com|recruitee\\.com|breezy\\.hr|teamtailor\\.com|bamboohr\\.com|smartrecruiters\\.com|myworkdayjobs\\.com|workday\\.com|rippling\\.com|gem\\.com|homerun\\.co|personio\\.\\w+|jobvite\\.com|icims\\.com|jazzhr\\.com|wellfound\\.com|angel\\.co|ycombinator\\.com|workatastartup\\.com|linkedin\\.com|github\\.com|gitlab\\.com|docs\\.google\\.com|forms\\.gle|notion\\.site|notion\\.so|typeform\\.com|calendly\\.com|bit\\.ly|tinyurl\\.com|youtube\\.com|twitter\\.com|x\\.com|medium\\.com|substack\\.com|dropbox\\.com|loom\\.com|airtable\\.com|tally\\.so)$/;\nconst FREE_MAIL = /^(gmail|googlemail|yahoo|hotmail|outlook|live|icloud|proton|protonmail|hey|fastmail|aol|gmx|zoho|yandex)\\./;\n\n// Role phrases → agency service (same idea as apps/agents/app/audit/signals.py ROLES).\nconst ROLES = [\n  ['web', /\\b(?:front[- ]?end|back[- ]?end|full[- ]?stack|web|react|next\\.?js|vue|angular|php|wordpress|shopify|laravel|node(?:\\.js)?|typescript|javascript|rails|django)\\s+(?:developer|engineer)s?\\b/gi],\n  ['mobile', /\\b(?:mobile|ios|android|flutter|react native|swift|kotlin)\\s+(?:app\\s+)?(?:developer|engineer)s?\\b/gi],\n  ['ai', /\\b(?:machine learning|ml|ai|data|nlp|computer vision|llm|genai)\\s+(?:engineer|scientist|developer)s?\\b|\\bdata scientists?\\b/gi],\n  ['cloud', /\\b(?:devops|site reliability|sre|cloud|platform|infrastructure)\\s+engineers?\\b/gi],\n  ['qa', /\\b(?:qa|quality assurance|test(?:ing)?|automation test|sdet)\\s+(?:engineer|analyst|lead)s?\\b|\\bsdets?\\b/gi],\n  ['uiux', /\\b(?:ui\\/?ux|product|ux|ui|visual)\\s+designers?\\b|\\bux researchers?\\b/gi],\n  ['marketing', /\\b(?:seo|growth|performance|digital|content)\\s+(?:marketer|marketing manager|specialist|lead)s?\\b/gi],\n  ['automation', /\\b(?:automation|integration|solutions|crm|salesforce|hubspot)\\s+(?:engineer|developer|specialist)s?\\b/gi],\n];\n\nfunction rolesIn(text) {\n  const out = {};\n  for (const [service, rx] of ROLES) {\n    const found = [...new Set([...text.matchAll(rx)].map((m) => m[0].toLowerCase().replace(/\\s+/g, ' ').replace(/s$/, '')))];\n    if (found.length) out[service] = found.slice(0, 3);\n  }\n  return out;\n}\n\nfunction hiringLeads(thread, s) {\n  const month = (/\\(([^)]+)\\)/.exec(thread.title ?? '') ?? [])[1] ?? '';\n  const location = s.locationRegex ? new RegExp(s.locationRegex, 'i') : null;\n  const leads = [];\n  const seen = new Set();\n  for (const c of thread.children ?? []) {\n    if (!c.text) continue;\n    const html = decode(c.text);\n    const firstLine = plain(html.split(/<p>/i)[0]).replace(/\\s+/g, ' ');\n    const text = plain(html);\n    if (location && !location.test(firstLine)) continue;\n    const roles = rolesIn(`${firstLine}\\n${text}`);\n    const services = Object.keys(roles).filter((k) => !s.services.length || s.services.includes(k));\n    if (!services.length) continue;\n\n    const links = [...html.matchAll(/href=\"([^\"]+)\"/gi)].map((m) => m[1]).filter((u) => /^https?:\\/\\//i.test(u));\n    const site = links.find((u) => hostOf(u) && !NOT_COMPANY.test(hostOf(u)));\n    const emails = [...new Set(text.match(/[a-z0-9._%+-]+@[a-z0-9.-]+\\.[a-z]{2,}/gi) ?? [])].map((e) => e.toLowerCase());\n    // No own link? A company email domain (jobs@acme.com) is the next best thing.\n    const host = site ? hostOf(site) : (emails.map((e) => e.split('@')[1]).find((d) => !FREE_MAIL.test(d)) ?? null);\n    if (!host || seen.has(host)) continue;\n    seen.add(host);\n    const email = emails.find((e) => e.endsWith(`@${host}`) || e.endsWith(`.${host}`)) ?? null;\n    const company = firstLine.replace(/https?:\\/\\/\\S+/g, '').split(/\\s[|•–—]\\s|\\s\\|\\s|\\s-\\s/)[0].replace(/\\([^)]*\\)/g, '').replace(/[|•–—-]+$/, '').trim().slice(0, 80) || host;\n    const roleText = services.flatMap((k) => roles[k]).slice(0, 3).join(', ');\n    leads.push({\n      name: company,\n      company,\n      website: `https://${host}`,\n      email,\n      niche: 'Tech company (hiring)',\n      source: 'HN Who is hiring',\n      intent: [`Hiring: ${roleText} (HN Who is hiring${month ? `, ${month}` : ''})`],\n      needs: services,\n      notes: `${firstLine}\\n\\n${text.slice(firstLine.length, firstLine.length + 600).trim()}…\\n\\nHN: https://news.ycombinator.com/item?id=${c.id}`,\n    });\n    if (leads.length >= s.limit) break;\n  }\n  return leads;\n}\n\nconst leads = hiringLeads(thread, s);\n// Nothing matched → stop here (nothing is sent to LeadFlow).\nif (!leads.length) return [];\nreturn [{ json: { leads, count: leads.length, thread: thread.title } }];"
+      }
+    },
+    {
+      "id": "6c2e9d41-0005-4b7a-8c05-000000000008",
+      "name": "Send to LeadFlow",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        1440,
+        100
+      ],
+      "parameters": {
+        "method": "POST",
+        "url": "={{ $env.LEADFLOW_API }}/leads",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Authorization",
+              "value": "=Bearer {{ $env.LEADFLOW_TOKEN }}"
+            }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ leads: $json.leads, onDuplicate: 'skip', tags: ['hn-hiring'], source: 'HN Who is hiring' }) }}",
+        "options": {
+          "timeout": 120000
+        }
+      }
+    }
+  ],
+  "connections": {
+    "Run now": {
+      "main": [
+        [
+          {
+            "node": "Search settings (edit me)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Monthly, 2nd at 10:00": {
+      "main": [
+        [
+          {
+            "node": "Search settings (edit me)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Search settings (edit me)": {
+      "main": [
+        [
+          {
+            "node": "Find the hiring threads",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Find the hiring threads": {
+      "main": [
+        [
+          {
+            "node": "Pick the newest thread",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Pick the newest thread": {
+      "main": [
+        [
+          {
+            "node": "Get all job posts",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Get all job posts": {
+      "main": [
+        [
+          {
+            "node": "Convert to leads",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Convert to leads": {
+      "main": [
+        [
+          {
+            "node": "Send to LeadFlow",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  }
+}

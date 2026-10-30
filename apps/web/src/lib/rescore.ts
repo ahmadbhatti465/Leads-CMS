@@ -1,7 +1,7 @@
 import { prisma } from "@leadflow/db";
 import { computeScore } from "@/lib/scoring";
-import { needKeys, offeredNeeds, type Fit, type ServiceNeed } from "@/lib/services";
-import { latestPerPlatform, mergeNeeds, socialNeed } from "@/lib/social";
+import { applySourceSignals, mergeNeeds, needKeys, offeredNeeds, type Fit, type ServiceNeed } from "@/lib/services";
+import { latestPerPlatform, socialNeed } from "@/lib/social";
 
 /**
  * Recomputes and stores the rule-based score for the given leads (or every lead of a user).
@@ -21,6 +21,8 @@ export async function rescoreLeads(where: { leadIds: string[] } | { userId: stri
       score: true,
       scoreReason: true,
       needs: true,
+      sourceNeeds: true,
+      intentSignals: true,
       stage: { select: { isWon: true, isLost: true } },
       _count: { select: { socials: true, meetings: true } },
       audits: { where: { status: "DONE" }, orderBy: { createdAt: "desc" }, take: 1, select: { severity: true, needs: true, fit: true } },
@@ -45,10 +47,11 @@ export async function rescoreLeads(where: { leadIds: string[] } | { userId: stri
     const audit = l.audits[0];
     // Website needs + a marketing need from weak social profiles. null = never audited for needs.
     const social = socialNeed(latestPerPlatform(l.socialAudits));
-    const allNeeds = audit?.needs ? mergeNeeds(audit.needs as ServiceNeed[], social) : social ? [social] : null;
+    const fromAudit = audit?.needs ? mergeNeeds(audit.needs as ServiceNeed[], social) : social ? [social] : null;
+    const { needs: allNeeds, fit } = applySourceSignals(fromAudit, (audit?.fit as Fit | null) ?? null, l.sourceNeeds, l.intentSignals);
     const { score, reason } = computeScore({
       needs: allNeeds ? offeredNeeds(allNeeds, p?.offeredServices ?? []) : null,
-      fit: (audit?.fit as Fit | null) ?? null,
+      fit,
       auditSeverity: audit?.severity ?? null,
       hasProblemNote: !!l.problemFound,
       email: !!l.email,

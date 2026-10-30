@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { latestPerPlatform, mergeNeeds, siteSocialIssues, socialLines, socialNeed, socialRunSchema } from "./social";
+import { mergeNeeds } from "./services";
+import { latestPerPlatform, siteSocialIssues, socialLines, socialNeed, socialRunSchema } from "./social";
 
 const audit = (platform: string, score: number, title: string, createdAt = "2026-10-30") => ({
   platform,

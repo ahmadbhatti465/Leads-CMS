@@ -172,6 +172,15 @@ export default async function LeadPage({ params, searchParams }: PageProps<"/lea
               .join(" · ")}
           </p>
           {lead.scoreReason && <p className="mt-1 text-xs text-muted-foreground">Score: {lead.scoreReason}</p>}
+          {lead.intentSignals.length > 0 && (
+            <div className="mt-1 flex flex-wrap gap-1">
+              {lead.intentSignals.map((sig) => (
+                <span key={sig} className="rounded bg-success/10 px-1.5 py-px text-xs text-success" title="Buying signal from the lead source">
+                  {sig}
+                </span>
+              ))}
+            </div>
+          )}
         </div>
         <div className="flex flex-wrap items-center gap-2">
           <StageSelect leadId={lead.id} stageId={lead.stageId} stages={stages} />

@@ -6,6 +6,7 @@ import { integrationRoute } from "@/lib/integration-api";
 import { ingestLeads } from "@/lib/leads/ingest";
 import { domainOf, normalizeEmail, normalizePhone } from "@/lib/leads/normalize";
 import { rescoreLeads } from "@/lib/rescore";
+import { SERVICE_KEYS } from "@/lib/services";
 import { enrollLeads } from "@/lib/sequences/engine";
 
 export const dynamic = "force-dynamic";
@@ -33,6 +34,9 @@ const leadSchema = z
     notes: text,
     problemFound: text,
     custom: z.record(z.string(), z.union([z.string(), z.number(), z.boolean()])).optional(),
+    // Buying signals the source knows about, e.g. ["Hiring: Flutter developer (HN, Oct 2026)"] + ["mobile"].
+    intent: z.array(z.string().trim().min(1).max(200)).max(5).optional(),
+    needs: z.array(z.enum(SERVICE_KEYS)).max(SERVICE_KEYS.length).optional(),
   })
   .passthrough();
 
@@ -49,7 +53,7 @@ const postSchema = z.object({
 
 /**
  * POST /api/integrations/leads — add leads (cleaned, validated and de-duplicated like CSV import).
- * Body: { leads: [{ name, company, email, phone, website, instagram, city, country, niche, notes, … }],
+ * Body: { leads: [{ name, company, email, phone, website, instagram, city, country, niche, notes, intent?, needs?, … }],
  *         onDuplicate: "merge" | "skip" | "create", stage: "new", tags: ["osm"], source, sequenceId }
  */
 export const POST = integrationRoute(postSchema, async ({ userId, body }) => {
@@ -62,6 +66,21 @@ export const POST = integrationRoute(postSchema, async ({ userId, body }) => {
     tags: body.tags,
     defaultSource: body.source,
   });
+
+  // Source signals are added even to duplicates (a known lead that is now hiring is news).
+  for (const r of result.results) {
+    const input = leads[r.index];
+    if (!r.leadId || !(input?.intent?.length || input?.needs?.length)) continue;
+    const lead = await prisma.lead.findUnique({ where: { id: r.leadId }, select: { intentSignals: true, sourceNeeds: true } });
+    if (!lead) continue;
+    await prisma.lead.update({
+      where: { id: r.leadId },
+      data: {
+        intentSignals: [...new Set([...(input.intent ?? []), ...lead.intentSignals])].slice(0, 10),
+        sourceNeeds: [...new Set([...lead.sourceNeeds, ...(input.needs ?? [])])],
+      },
+    });
+  }
 
   const touched = result.results.filter((r) => r.leadId).map((r) => r.leadId!);
   await rescoreLeads({ leadIds: touched });

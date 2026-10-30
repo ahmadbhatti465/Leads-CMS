@@ -161,7 +161,8 @@ classified, the stage updated, and a suggested answer waits on Today.
 
 `docker compose up -d n8n` starts a self-hosted n8n at <http://localhost:5678>. Create a token in
 **Settings → Integrations (n8n)**, put it in `.env` as `LEADFLOW_TOKEN`, and import the ready-made
-workflows in [`integrations/n8n/`](integrations/n8n/README.md): find leads on OpenStreetMap, find a
+workflows in [`integrations/n8n/`](integrations/n8n/README.md): find leads on OpenStreetMap, find
+companies hiring for the roles you offer (HN "Who is hiring?") and new startups (Show HN), find a
 lead's email on its own website + auto-audit, log inbox replies (read-only IMAP), and turn
 Cal.com/Calendly bookings into meetings. n8n never sends email either.
 

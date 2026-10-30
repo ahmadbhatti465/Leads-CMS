@@ -34,3 +34,36 @@ export function offeredNeeds(needs: ServiceNeed[] | null | undefined, offered: s
 export function needKeys(needs: ServiceNeed[] | null | undefined): string[] {
   return (needs ?? []).filter((n) => n.level !== "low").map((n) => n.service);
 }
+
+const LEVEL = { high: 0, medium: 1, low: 2 };
+
+/** Adds the social need into the audit's needs (raising marketing's level if social is worse). */
+export function mergeNeeds(needs: ServiceNeed[], extra: ServiceNeed | null): ServiceNeed[] {
+  if (!extra) return needs;
+  const existing = needs.find((n) => n.service === extra.service);
+  const merged = existing
+    ? needs.map((n) =>
+        n === existing
+          ? { ...n, level: LEVEL[extra.level] < LEVEL[n.level] ? extra.level : n.level, reasons: [...extra.reasons, ...n.reasons].slice(0, 6) }
+          : n,
+      )
+    : [...needs, extra];
+  return merged.sort((a, b) => LEVEL[a.level] - LEVEL[b.level]);
+}
+
+/** Intent floor for leads whose source shows buying intent (e.g. hiring for a role we offer). */
+export const SOURCE_INTENT = 50;
+
+/**
+ * Folds what the lead source told us (Lead.sourceNeeds / intentSignals, e.g. from the HN "Who is
+ * hiring" workflow) into the audit's needs and fit. needs stays null only if nothing is known.
+ */
+export function applySourceSignals(needs: ServiceNeed[] | null, fit: Fit | null, sourceNeeds: string[], intentSignals: string[]) {
+  const reasons = intentSignals.length ? intentSignals.slice(0, 2) : ["From the lead source"];
+  let merged = needs;
+  for (const key of sourceNeeds.filter(isServiceKey)) merged = mergeNeeds(merged ?? [], { service: key, level: "high", reasons });
+  const boosted: Fit | null = intentSignals.length
+    ? { budget: fit?.budget ?? 0, intent: Math.max(fit?.intent ?? 0, SOURCE_INTENT), signals: [...intentSignals.slice(0, 2), ...(fit?.signals ?? [])] }
+    : fit;
+  return { needs: merged, fit: boosted };
+}

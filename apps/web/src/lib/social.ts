@@ -152,22 +152,6 @@ export function socialNeed(latest: SocialAuditLike[]): ServiceNeed | null {
   return { service: "marketing", level, reasons: reasons.slice(0, 4) };
 }
 
-const LEVEL = { high: 0, medium: 1, low: 2 };
-
-/** Adds the social need into the audit's needs (raising marketing's level if social is worse). */
-export function mergeNeeds(needs: ServiceNeed[], extra: ServiceNeed | null): ServiceNeed[] {
-  if (!extra) return needs;
-  const existing = needs.find((n) => n.service === extra.service);
-  const merged = existing
-    ? needs.map((n) =>
-        n === existing
-          ? { ...n, level: LEVEL[extra.level] < LEVEL[n.level] ? extra.level : n.level, reasons: [...extra.reasons, ...n.reasons].slice(0, 6) }
-          : n,
-      )
-    : [...needs, extra];
-  return merged.sort((a, b) => LEVEL[a.level] - LEVEL[b.level]);
-}
-
 /** Short lines for the AI writers, e.g. "Instagram: No Instagram posts in 5 months". */
 export function socialLines(latest: SocialAuditLike[], site: SocialIssue[] = []): string[] {
   const lines = latest.flatMap((a) =>

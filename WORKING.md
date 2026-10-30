@@ -569,6 +569,12 @@ So a growing business that needs what you sell and is hiring/spending outranks a
 lots of problems. A firm "no" or unsubscribe caps the score at 10; a won deal is 100. Each score
 comes with a one-line reason, e.g. *"Needs Mobile Apps +1 more (+27), can afford it (+12), buying
 signals (+12)"*. Saving your profile rescores every lead.
+**Source signals:** leads added through `POST /api/integrations/leads` can carry `intent`
+(e.g. *"Hiring: android developer (HN Who is hiring, October 2026)"*) and `needs` (service keys).
+They're stored on `Lead.intentSignals` / `Lead.sourceNeeds`, kept and merged when a known lead
+shows up again, and shown as green chips under the score. `applySourceSignals()` in
+`src/lib/services.ts` turns each source need into a *high* need and raises buying signals to at
+least 50, so a company hiring for what you sell scores well even before its audit.
 `src/lib/rescore.ts` recalculates after saving/moving a lead, logging activity, Mark as sent,
 reply classification, audits and imports — and the worker rescores everyone every 6 hours.
 Sort or filter the leads table by score, or by **Needs service** (uses `Lead.needs`); each row
@@ -748,6 +754,8 @@ classification and the worker's due-task check.
 | 02 | Webhook `/webhook/leadflow` (`lead.created`) | Reads the lead's own homepage + /contact for a public email, saves it, runs the free audit. |
 | 03 | IMAP (read-only) | New inbox mail from known leads → `POST /replies` (needs your IMAP credential). |
 | 04 | Webhook `/webhook/booking` | Cal.com / Calendly booking → `POST /meetings`. |
+| 05 | Manual / monthly (2nd, 10:00) | HN search API → newest "Who is hiring?" thread → posts hiring for roles you offer → company website (not job boards) → `POST /leads` with `intent` + `needs` (tag `hn-hiring`). |
+| 06 | Manual / Monday 10:00 | HN search API → Show HN launches (last `DAYS`, ≥ `MIN_POINTS`) with their own domain → `POST /leads` with an `intent` signal (tag `show-hn`). |
 
 **Config.** `.env`: `N8N_ENCRYPTION_KEY`, `LEADFLOW_API` (`http://host.docker.internal:3000/api/integrations`
 when LeadFlow runs with `npm run dev`, `http://web:3000/api/integrations` when it runs in Docker),

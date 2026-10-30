@@ -281,6 +281,8 @@ model Lead {
   research          Json? // cached website research (AI)
   needs             String[]       @default([]) // services the latest audit says they need (high/medium)
   triageRequestedAt DateTime? // queued for a quick audit by the worker
+  intentSignals     String[]       @default([]) // buying signals from the lead source, e.g. "Hiring: Flutter developer (HN, Oct 2026)"
+  sourceNeeds       String[]       @default([]) // service keys the source implies (hiring a mobile dev → mobile)
   researchedAt      DateTime?
   score             Int            @default(0)
   scoreReason       String?
