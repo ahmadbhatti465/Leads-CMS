@@ -82,6 +82,48 @@ class AuditRequest(AgentRequest):
     research: ResearchResult | None = None
 
 
+SocialPlatformName = Literal["instagram", "facebook", "linkedin", "x", "tiktok", "youtube", "other"]
+
+
+class SocialMetrics(BaseModel):
+    """What a public profile shows. Every field is optional: fill only what is actually visible."""
+
+    handle: str | None = Field(default=None, description="Profile handle or page name as shown")
+    followers: int | None = Field(default=None, description="Followers / subscribers / page likes")
+    posts: int | None = Field(default=None, description="Total posts or videos, if shown")
+    last_post_date: str | None = Field(default=None, description="Date of the newest post as YYYY-MM-DD, only if visible")
+    posts_last_30_days: int | None = Field(default=None, description="Posts in the 30 days before today, only if their dates are visible")
+    avg_likes: int | None = Field(default=None, description="Average likes/reactions on the visible recent posts")
+    avg_comments: int | None = Field(default=None, description="Average comments on the visible recent posts")
+    avg_views: int | None = Field(default=None, description="Average views on the visible recent videos")
+    bio: str | None = Field(default=None, description="Bio / about text, verbatim, max 300 characters")
+    has_link_in_bio: bool | None = Field(default=None, description="Is a website link shown on the profile?")
+    has_contact_button: bool | None = Field(default=None, description="Is a contact / call / book / message button or contact info shown?")
+    profile_complete: bool | None = Field(default=None, description="Profile photo, name, category and bio all present?")
+    name_matches_business: bool | None = Field(default=None, description="Does the profile name match the business name?")
+
+
+class SocialRequest(AgentRequest):
+    platform: SocialPlatformName
+    url: str | None = None
+    # Assisted mode: the user looked at the profile and pasted its text and/or a screenshot.
+    text: str | None = Field(default=None, max_length=20_000)
+    image: str | None = Field(default=None, max_length=8_000_000, description="data:image/...;base64 screenshot")
+    manual: SocialMetrics | None = None
+    youtube_api_key: SecretStr | None = None
+    today: str | None = Field(default=None, description="YYYY-MM-DD; defaults to the server date")
+
+
+class SocialExtraction(BaseModel):
+    metrics: SocialMetrics
+    issues: list[Problem] = Field(
+        default_factory=list,
+        description="Max 4 problems visible in the content itself (quality, branding, consistency, replies to comments) — not the numbers",
+    )
+    summary: str = Field(description="1-2 sentences on how this profile is doing, for the business owner")
+    hook: str = Field(description="One specific, friendly sentence to open outreach about their social media")
+
+
 ScriptRequestKind = Literal["loom", "call", "email_sequence", "dm_instagram", "dm_linkedin", "dm_facebook"]
 
 
@@ -91,6 +133,7 @@ class ScriptsRequest(AgentRequest):
     language: Language = "en"
     research: ResearchResult | None = None
     audit: AuditDigest | None = None
+    social: list[str] = Field(default_factory=list, max_length=12)  # "Instagram: no posts in 4 months"
     instructions: str | None = Field(default=None, max_length=1000)
     # Research the website first when no research was supplied (one extra AI call).
     auto_research: bool = True
@@ -111,6 +154,7 @@ class FollowupRequest(AgentRequest):
     language: Language = "en"
     research: ResearchResult | None = None
     audit: AuditDigest | None = None
+    social: list[str] = Field(default_factory=list, max_length=12)
 
 
 class ClassifyRequest(AgentRequest):

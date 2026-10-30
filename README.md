@@ -20,7 +20,8 @@ miss a follow-up.
 | Leads | CSV/XLSX import with column mapping & presets, validation (email, URL, phone via libphonenumber), duplicate detection (email/phone/domain → skip / merge / create), error CSV, table with search/filters/bulk actions, Kanban pipeline, tags, custom fields, CSV export |
 | Lead page | Contact & socials, unified timeline, quick-log (email sent, paste reply, call, DM, Loom, meeting, note — press **L**), research, audit, scripts, tasks |
 | AI (your keys) | Website research, website audit summary, scripts (Loom, cold call with objections, cold email + 3–4 follow-ups, Instagram/LinkedIn/Facebook DMs) in English, Urdu or Roman Urdu, follow-up drafts from conversation history, reply classification. Automatic provider fallback, per-agent model routing, caching, cost tracking & monthly budget |
-| Free audit | On-page SEO checks, HTTPS, sitemap/robots, broken links, image sizes, social links, **local Lighthouse** (mobile + desktop), rule-based problem list & score, PDF export |
+| Free audit | On-page SEO checks, HTTPS, sitemap/robots, broken links, image sizes, social links, **local Lighthouse** (mobile + desktop), rule-based problem list & score, PDF export. Business signals (tech stack, store, ad pixels, chat, booking, careers page) → which of your services each lead needs, plus budget & buying-signal scores |
+| Social audit | Per-platform profile health (posting frequency, audience, engagement, link/contact button, profile completeness) + outreach hook. YouTube from official data; Instagram/Facebook/LinkedIn/TikTok/X from text or a screenshot you paste (AI) or numbers you type (free). Never scraped |
 | Follow-ups | Sequences (multi-step, multi-channel, template or AI, A/B variants), working-hours scheduling, auto-pause on reply, Today view, snooze/skip/reschedule, daily send counter, do-not-contact list |
 | Notifications | In-app, browser push (self-generated VAPID keys), Telegram bot alerts + morning digest, quiet hours |
 | Insights | Rule-based lead score (0–100 with a one-line reason), analytics (funnel, weekly activity, reply rates by channel/template/sequence/niche, A/B, revenue), AI usage & cost page |
@@ -141,6 +142,9 @@ Update later with `git pull && docker compose -f docker-compose.yml -f docker-co
    create a bot with [@BotFather](https://t.me/BotFather) (`/newbot`), press **Start** in your new bot, get
    your chat ID from [@userinfobot](https://t.me/userinfobot), paste both, and click **Save & send test**.
    Click **Enable on this device** for browser push.
+6. **Settings → Integrations → YouTube Data API** (optional) — for YouTube social audits from any
+   channel link: in [Google Cloud Console](https://console.cloud.google.com/) create a project, enable
+   **YouTube Data API v3**, create an API key, paste it. Free quota: 10,000 units/day (~3,000 audits).
 
 ## Daily workflow
 

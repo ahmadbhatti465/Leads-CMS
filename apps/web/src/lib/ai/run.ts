@@ -3,11 +3,13 @@ import { createHash } from "node:crypto";
 import { z } from "zod";
 import { prisma, type Prisma, type ScriptKind } from "@leadflow/db";
 import { getSettings } from "@/lib/session";
-import { AgentsError, auditDigest, leadPayload, profilePayload, streamAgent, type AgentResponse } from "./agents-client";
+import { AgentsError, auditDigest, leadPayload, profilePayload, streamAgent, type AgentResponse, type AgentTask } from "./agents-client";
 import { resolveProviders } from "./providers";
 import { budgetWarning, logUsage } from "./usage";
+import { decryptSecret } from "@/lib/crypto";
 import { rescoreSoon } from "@/lib/rescore";
-import { needKeys, type ServiceNeed } from "@/lib/services";
+import { latestPerPlatform, PLATFORM_LABEL, siteSocialIssues, socialLines, socialRunSchema } from "@/lib/social";
+import { toDateInput } from "@/lib/time";
 
 const DAY = 86_400_000;
 const RESEARCH_TTL = 30 * DAY;
@@ -31,6 +33,7 @@ export const runSchema = z.object({
   language: z.enum(["en", "ur", "roman_ur"]).default("en"),
   instructions: z.string().max(1000).optional(),
   runLighthouse: z.boolean().default(true),
+  social: socialRunSchema.optional(),
 });
 export type RunInput = z.infer<typeof runSchema>;
 export type Send = (event: "progress" | "done" | "error", data: Record<string, unknown>) => void;
@@ -46,16 +49,33 @@ async function loadLead(userId: string, leadId: string) {
   return lead;
 }
 
+/** Streams an agent run, forwarding progress; throws AgentsError (with usage) on failure. */
+async function collect(task: AgentTask, body: Record<string, unknown>, send: Send): Promise<AgentResponse> {
+  let response: AgentResponse | null = null;
+  try {
+    for await (const ev of streamAgent(task, body)) {
+      if (ev.event === "progress") send("progress", ev.data);
+      else if (ev.event === "error") throw new AgentsError(ev.data.error, 502, ev.data.usage);
+      else response = ev.data;
+    }
+  } catch (err) {
+    throw err instanceof AgentsError ? err : new AgentsError("AI request failed");
+  }
+  if (!response) throw new AgentsError("The AI service ended without a result.");
+  return response;
+}
+
 async function aiNote(leadId: string, outcome: string, meta: Prisma.InputJsonValue = {}) {
   await prisma.interaction.create({ data: { leadId, type: "AI_ACTION", direction: "NONE", outcome, meta } });
 }
 
 /** Runs an agent for one lead, streaming progress through `send`, and persists the result. */
-export async function runLeadTask(userId: string, task: "research" | "audit" | "scripts", input: RunInput, send: Send) {
+export async function runLeadTask(userId: string, task: "research" | "audit" | "social" | "scripts", input: RunInput, send: Send) {
   const lead = await loadLead(userId, input.leadId);
   const settings = await getSettings(userId);
   const warning = await budgetWarning(userId);
   if (warning) send("progress", { message: warning, warning: true });
+  if (task === "social") return runSocial(userId, lead, settings, input, send);
 
   // ── Cache hits: don't pay for AI twice ──
   if (!input.force) {
@@ -90,6 +110,7 @@ export async function runLeadTask(userId: string, task: "research" | "audit" | "
   } else {
     if (!input.kinds.length) throw new AgentsError("Pick at least one script type.", 400);
     const latestAudit = await prisma.audit.findFirst({ where: { leadId: lead.id, status: "DONE" }, orderBy: { createdAt: "desc" } });
+    const { social, socialIds } = await socialContext(lead.id, latestAudit?.raw, lead.socials);
     inputHash = createHash("sha256")
       .update(
         JSON.stringify({
@@ -100,6 +121,7 @@ export async function runLeadTask(userId: string, task: "research" | "audit" | "
           lead: [lead.name, lead.company, lead.website, lead.problemFound, lead.niche],
           researchedAt: lead.researchedAt?.toISOString(),
           auditId: latestAudit?.id,
+          socialIds,
           profile: [settings.myName, settings.services, settings.pastResults, settings.bookingLink],
         }),
       )
@@ -120,17 +142,13 @@ export async function runLeadTask(userId: string, task: "research" | "audit" | "
       instructions: input.instructions,
       research,
       audit: auditDigest(latestAudit),
+      social,
     };
   }
 
-  let response: AgentResponse | null = null;
+  let response: AgentResponse;
   try {
-    for await (const ev of streamAgent(task, body)) {
-      if (ev.event === "progress") send("progress", ev.data);
-      else if (ev.event === "error") throw new AgentsError(ev.data.error, 502, ev.data.usage);
-      else response = ev.data;
-    }
-    if (!response) throw new AgentsError("The AI service ended without a result.");
+    response = await collect(task, body, send);
   } catch (err) {
     const e = err instanceof AgentsError ? err : new AgentsError("AI request failed");
     await logUsage(userId, lead.id, e.usage);
@@ -167,7 +185,6 @@ export async function runLeadTask(userId: string, task: "research" | "audit" | "
         fit: (result.fit ?? undefined) as Prisma.InputJsonValue | undefined,
       },
     });
-    await prisma.lead.update({ where: { id: lead.id }, data: { needs: needKeys(result.needs as ServiceNeed[] | undefined) } });
     // Fill "Problem found" automatically if the user hasn't written one.
     if (!lead.problemFound && problems.length) {
       await prisma.lead.update({
@@ -211,4 +228,69 @@ export async function runLeadTask(userId: string, task: "research" | "audit" | "
   });
   await aiNote(lead.id, `Generated ${scripts.length} script${scripts.length === 1 ? "" : "s"}`, { kinds: input.kinds });
   return send("done", { cached: false, scripts: scripts.length, warnings: response.warnings });
+}
+
+/** Social findings for the AI writers: latest audit per platform + website-derived checks. */
+export async function socialContext(leadId: string, auditRaw: Prisma.JsonValue | undefined, socials: { platform: string }[]) {
+  const audits = await prisma.socialAudit.findMany({
+    where: { leadId },
+    orderBy: { createdAt: "desc" },
+    take: 30,
+    select: { id: true, platform: true, score: true, issues: true, createdAt: true },
+  });
+  const latest = latestPerPlatform(audits);
+  const site = siteSocialIssues(auditRaw as Record<string, unknown> | null | undefined, socials);
+  return { social: socialLines(latest, site), socialIds: latest.map((a) => a.id) };
+}
+
+type LoadedLead = Awaited<ReturnType<typeof loadLead>>;
+
+/** Audits one social profile: YouTube data, or what the user pasted/typed (never scraped). */
+async function runSocial(userId: string, lead: LoadedLead, settings: Awaited<ReturnType<typeof getSettings>>, input: RunInput, send: Send) {
+  const s = input.social;
+  if (!s) throw new AgentsError("Pick a platform and add what you saw on the profile.", 400);
+  const url = s.url ?? lead.socials.find((x) => x.platform === s.platform)?.url ?? null;
+  const assisted = !!(s.text?.trim() || s.image);
+  const body = {
+    lead: leadPayload(lead),
+    profile: profilePayload(settings),
+    providers: assisted ? await resolveProviders(userId, "social") : [],
+    platform: s.platform.toLowerCase(),
+    url,
+    text: s.text?.trim() || null,
+    image: s.image ?? null,
+    manual: s.manual ?? null,
+    youtube_api_key: s.platform === "YOUTUBE" && settings.youtubeApiKeyEnc ? decryptSecret(settings.youtubeApiKeyEnc) : null,
+    today: toDateInput(new Date(), settings.timezone),
+  };
+
+  let response: AgentResponse;
+  try {
+    response = await collect("social", body, send);
+  } catch (err) {
+    await logUsage(userId, lead.id, (err as AgentsError).usage);
+    throw err;
+  }
+  await logUsage(userId, lead.id, response.usage);
+  const r = response.result as { url: string | null; source: string; metrics: object; issues: unknown[]; score: number; summary: string | null; hook: string | null };
+  const audit = await prisma.socialAudit.create({
+    data: {
+      leadId: lead.id,
+      platform: s.platform,
+      url: r.url ?? url,
+      source: r.source,
+      metrics: r.metrics as Prisma.InputJsonValue,
+      issues: r.issues as Prisma.InputJsonValue,
+      score: r.score,
+      summary: r.summary,
+      hook: r.hook,
+    },
+  });
+  // Keep a profile link the user audited but hadn't saved on the lead yet.
+  if (s.url && !lead.socials.some((x) => x.platform === s.platform)) {
+    await prisma.leadSocial.create({ data: { leadId: lead.id, platform: s.platform, url: s.url } });
+  }
+  rescoreSoon([lead.id]);
+  await aiNote(lead.id, `${PLATFORM_LABEL[s.platform]} audited — ${r.issues.length} issue${r.issues.length === 1 ? "" : "s"} found`, { socialAuditId: audit.id });
+  send("done", { cached: false, socialAuditId: audit.id, warnings: response.warnings });
 }

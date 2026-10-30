@@ -33,6 +33,7 @@ from .schemas import (
     ResearchRequest,
     ResearchResult,
     ScriptsRequest,
+    SocialRequest,
 )
 
 
@@ -54,6 +55,8 @@ class State(TypedDict, total=False):
 # ───────────── Run-scoped dependencies (kept out of checkpointed state) ─────────────
 
 _providers: dict[str, list[ProviderConfig]] = {}
+# Request fields too secret (API keys) or too big (screenshots) to checkpoint in Postgres.
+_extras: dict[str, dict[str, Any]] = {}
 _runner: LLMRunner = LangChainRunner()
 
 
@@ -63,12 +66,15 @@ def set_runner(runner: LLMRunner) -> None:
     _runner = runner
 
 
-def register_providers(thread_id: str, providers: list[ProviderConfig]) -> None:
+def register_providers(thread_id: str, providers: list[ProviderConfig], extras: dict[str, Any] | None = None) -> None:
     _providers[thread_id] = providers
+    if extras:
+        _extras[thread_id] = extras
 
 
 def release_providers(thread_id: str) -> None:
     _providers.pop(thread_id, None)
+    _extras.pop(thread_id, None)
 
 
 def _deps(config: RunnableConfig) -> tuple[list[ProviderConfig], LLMRunner]:
@@ -103,6 +109,14 @@ async def audit_node(state: State, config: RunnableConfig) -> dict[str, Any]:
     req = AuditRequest.model_validate({**state["request"], "providers": []})
     result, usage, warnings = await agents.audit_agent(req, providers, runner, _emit())
     return {"audit": result, "result": result, "usage": _usage(usage), "warnings": warnings}
+
+
+async def social_node(state: State, config: RunnableConfig) -> dict[str, Any]:
+    providers, runner = _deps(config)
+    extras = _extras.get(config["configurable"]["thread_id"], {})
+    req = SocialRequest.model_validate({**state["request"], "providers": [], **extras})
+    result, usage, warnings = await agents.social_agent(req, providers, runner, _emit())
+    return {"result": result, "usage": _usage(usage), "warnings": warnings}
 
 
 async def script_writer_node(state: State, config: RunnableConfig) -> dict[str, Any]:
@@ -149,6 +163,7 @@ def route_start(state: State) -> str:
     return {
         "research": "research_node",
         "audit": "audit_node",
+        "social": "social_node",
         "followup": "followup_node",
         "classify": "reply_classifier_node",
     }[task]
@@ -162,6 +177,7 @@ def build_graph(checkpointer=None):
     g = StateGraph(State)
     g.add_node("research_node", research_node)
     g.add_node("audit_node", audit_node)
+    g.add_node("social_node", social_node)
     g.add_node("script_writer_node", script_writer_node)
     g.add_node("followup_node", followup_node)
     g.add_node("reply_classifier_node", reply_classifier_node)
@@ -170,10 +186,11 @@ def build_graph(checkpointer=None):
     g.add_conditional_edges(
         START,
         route_start,
-        ["research_node", "audit_node", "script_writer_node", "followup_node", "reply_classifier_node"],
+        ["research_node", "audit_node", "social_node", "script_writer_node", "followup_node", "reply_classifier_node"],
     )
     g.add_conditional_edges("research_node", route_after_research, ["script_writer_node", END])
     g.add_edge("audit_node", END)
+    g.add_edge("social_node", END)
     for drafting in ("script_writer_node", "followup_node", "reply_classifier_node"):
         g.add_edge(drafting, "human_review")
     g.add_edge("human_review", END)

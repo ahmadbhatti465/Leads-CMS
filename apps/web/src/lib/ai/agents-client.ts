@@ -2,7 +2,7 @@ import "server-only";
 import type { Prisma } from "@leadflow/db";
 import type { UsageEntry } from "./usage";
 
-export type AgentTask = "research" | "audit" | "scripts" | "followup" | "classify";
+export type AgentTask = "research" | "audit" | "social" | "scripts" | "followup" | "classify";
 
 export class AgentsError extends Error {
   constructor(

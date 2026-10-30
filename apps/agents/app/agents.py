@@ -7,7 +7,7 @@ import json
 from collections.abc import Callable
 from typing import Any
 
-from . import embeddings
+from . import embeddings, social
 from .audit import run_audit
 from .audit.needs import fit, offered, service_needs
 from .audit.rules import rule_problems, scores_digest, severity
@@ -33,6 +33,9 @@ from .schemas import (
     ScriptOut,
     ScriptsRequest,
     ServiceNeed,
+    SocialExtraction,
+    SocialMetrics,
+    SocialRequest,
     UsageEntry,
 )
 
@@ -139,6 +142,83 @@ async def audit_agent(req: AuditRequest, providers: list[ProviderConfig], runner
     return result, usage, warnings
 
 
+# ───────────── Social media ─────────────
+
+
+async def social_agent(req: SocialRequest, providers: list[ProviderConfig], runner: LLMRunner, emit: Emit) -> Out:
+    today = social.today_from(req.today)
+    name = social.PLATFORM_LABEL.get(req.platform, req.platform)
+    assisted = bool((req.text or "").strip() or req.image)
+    if not assisted and not req.manual and not (req.platform == "youtube" and req.url):
+        raise AgentError("Paste the profile's text, add a screenshot, or fill in the numbers you can see.", 400)
+    if assisted and not providers and not req.manual:
+        raise AgentError("Reading pasted text or screenshots needs an AI key (Settings → AI providers). Or fill in the numbers by hand — that's free.", 400)
+
+    metrics, warnings, usage = SocialMetrics(), [], []
+    source = "manual"
+    if req.platform == "youtube" and req.url:
+        emit("Reading the YouTube channel…")
+        key = req.youtube_api_key.get_secret_value() if req.youtube_api_key else None
+        try:
+            metrics, warnings = await social.youtube_metrics(req.url, key, today)
+        except AgentError:
+            raise
+        except Exception as exc:  # noqa: BLE001 — never echo URLs (they carry the API key)
+            raise AgentError(f"Couldn't reach YouTube ({type(exc).__name__}).", 502) from exc
+        source = "youtube_api" if key else "youtube_rss"
+
+    extra, summary, hook = [], None, None
+    if assisted and providers:
+        emit(f"Reading the {name} profile…")
+        user = "\n\n".join(
+            x
+            for x in [
+                f"## BUSINESS\n{lead_block(req.lead)}",
+                f"## PROFILE URL\n{req.url}" if req.url else None,
+                f"## PASTED PROFILE TEXT\n{req.text.strip()[:12000]}" if (req.text or "").strip() else None,
+                "## SCREENSHOT\nAttached." if req.image else None,
+            ]
+            if x
+        )
+        try:
+            found, usage = await runner.structured(
+                agent="social",
+                schema=SocialExtraction,
+                system=prompt("social", seller=seller(req.profile), platform=name, today=today.isoformat()),
+                user=user,
+                providers=providers,
+                temperature=0.2,
+                images=[req.image] if req.image else None,
+            )
+            metrics = social.merge(metrics, found.metrics)
+            extra, summary, hook = found.issues, found.summary, found.hook
+            source = "assisted"
+        except AgentFailed as exc:
+            if not req.manual:
+                raise
+            usage = exc.usage
+            warnings.append(f"AI reading skipped ({exc.message}). Used the numbers you typed.")
+
+    metrics = social.merge(metrics, req.manual)
+    issues = social.merge_issues(social.rule_issues(req.platform, metrics, today), extra)
+    top = issues[0] if issues else None
+    if not summary:
+        summary = f"{len(issues)} issue{'s' if len(issues) != 1 else ''} on {name}" + (f"; the biggest: {top.title.lower()}." if top else ". Looks healthy.")
+    if not hook and top:
+        hook = f"I was looking at your {name} and noticed {top.detail[0].lower() + top.detail[1:]}"
+    result = {
+        "platform": req.platform,
+        "url": req.url,
+        "source": source,
+        "metrics": metrics.model_dump(),
+        "issues": [p.model_dump() for p in issues],
+        "score": social.health(issues),
+        "summary": summary,
+        "hook": hook,
+    }
+    return result, usage, warnings
+
+
 # ───────────── Scripts ─────────────
 
 
@@ -203,7 +283,7 @@ async def _one_script(kind: str, req: ScriptsRequest, providers: list[ProviderCo
 async def scripts_agent(req: ScriptsRequest, providers: list[ProviderConfig], runner: LLMRunner, emit: Emit) -> Out:
     if not providers:
         raise AgentError("No AI provider is set up. Add an API key in Settings → AI providers (or use a template — that's free).", 400)
-    context = build_context(req.lead, req.profile, req.research, req.audit)
+    context = build_context(req.lead, req.profile, req.research, req.audit, req.social)
     emit(f"Writing {len(req.kinds)} script{'s' if len(req.kinds) > 1 else ''}…")
     results = await asyncio.gather(*(_one_script(k, req, providers, runner, context) for k in req.kinds), return_exceptions=True)
 
@@ -243,7 +323,7 @@ async def followup_agent(req: FollowupRequest, providers: list[ProviderConfig], 
     user = "\n\n".join(
         x
         for x in [
-            build_context(req.lead, req.profile, req.research, req.audit),
+            build_context(req.lead, req.profile, req.research, req.audit, req.social),
             f"## OLDER RELEVANT MESSAGES\n{history_block(older, 2500)}" if older else None,
             f"## RECENT CONVERSATION (oldest first)\n{history_block(recent)}",
             f"## PLANNED NEXT STEP\n{planned}",

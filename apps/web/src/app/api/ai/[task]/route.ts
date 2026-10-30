@@ -7,7 +7,7 @@ import { getUserId } from "@/lib/session";
 export const dynamic = "force-dynamic";
 export const maxDuration = 600;
 
-const TASKS = ["research", "audit", "scripts"] as const;
+const TASKS = ["research", "audit", "social", "scripts"] as const;
 
 /**
  * Runs an AI agent for a lead and streams progress to the browser as Server-Sent Events:

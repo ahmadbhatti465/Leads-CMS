@@ -4,6 +4,8 @@ import pytest
 
 from app import agents
 from app.llm import AgentError
+from app.main import _extras, _initial_state
+from app.schemas import SocialRequest
 
 from .conftest import LEAD, PROVIDERS
 
@@ -148,3 +150,46 @@ async def test_private_urls_are_blocked():
         await assert_public_url("http://127.0.0.1:5432/")
     with pytest.raises(AgentError):
         await assert_public_url("http://localhost/admin")
+
+
+IMG = "data:image/png;base64,iVBORw0KGgo="
+
+
+def test_social_assisted_reads_screenshot_and_adds_rule_issues(client, runner):
+    res = client.post(
+        "/social",
+        json={"lead": LEAD, "providers": PROVIDERS, "platform": "instagram", "image": IMG, "today": "2026-10-30",
+              "manual": {"has_contact_button": False}},
+    )
+    body = res.json()
+    assert res.status_code == 200, body
+    r = body["result"]
+    assert r["source"] == "assisted" and runner.images == [IMG]
+    titles = [i["title"] for i in r["issues"]]
+    assert titles[0] == "No Instagram posts in 5 months"  # rule from the extracted date, ranked first
+    assert {"Low engagement", "No website link on the profile", "No contact or booking button", "Blurry photos"} <= set(titles)
+    assert r["metrics"]["has_contact_button"] is False  # typed-in value kept
+    assert r["hook"].startswith("Your Instagram") and 0 <= r["score"] < 50
+    assert body["usage"][0]["agent"] == "social"
+
+
+def test_social_manual_numbers_are_free(client, runner):
+    res = client.post("/social", json={"lead": LEAD, "platform": "facebook", "today": "2026-10-30",
+                                       "manual": {"followers": 40, "last_post_date": "2026-10-20", "posts_last_30_days": 1}})
+    r = res.json()["result"]
+    assert res.status_code == 200 and runner.calls == []
+    assert [i["title"] for i in r["issues"]] == ["Posts less than once a week", "Very small audience"]
+    assert r["hook"].startswith("I was looking at your Facebook")
+
+
+def test_social_needs_input_and_a_key_for_screenshots(client):
+    assert client.post("/social", json={"lead": LEAD, "platform": "tiktok"}).status_code == 400
+    res = client.post("/social", json={"lead": LEAD, "platform": "tiktok", "text": "1.2k followers"})
+    assert res.status_code == 400 and "AI key" in res.json()["error"]
+
+
+def test_social_secrets_stay_out_of_checkpoints():
+    req = SocialRequest.model_validate({"lead": LEAD, "platform": "youtube", "url": "https://youtube.com/@x", "youtube_api_key": "AIza-secret", "image": IMG})
+    state = json.dumps(_initial_state("social", req))
+    assert "AIza" not in state and "base64" not in state
+    assert _extras(req) == {"youtube_api_key": "AIza-secret", "image": IMG}

@@ -15,6 +15,7 @@ const usd = (v: number) => `$${v.toFixed(v < 1 ? 4 : 2)}`;
 const AGENT_LABEL: Record<string, string> = {
   research: "Research",
   audit: "Audit summary",
+  social: "Social audit",
   script_writer: "Script writer",
   followup: "Follow-up drafts",
   reply_classifier: "Reply classifier",

@@ -1,6 +1,7 @@
 import { prisma } from "@leadflow/db";
 import { computeScore } from "@/lib/scoring";
-import { offeredNeeds, type Fit, type ServiceNeed } from "@/lib/services";
+import { needKeys, offeredNeeds, type Fit, type ServiceNeed } from "@/lib/services";
+import { latestPerPlatform, mergeNeeds, socialNeed } from "@/lib/social";
 
 /**
  * Recomputes and stores the rule-based score for the given leads (or every lead of a user).
@@ -19,9 +20,11 @@ export async function rescoreLeads(where: { leadIds: string[] } | { userId: stri
       problemFound: true,
       score: true,
       scoreReason: true,
+      needs: true,
       stage: { select: { isWon: true, isLost: true } },
       _count: { select: { socials: true, meetings: true } },
       audits: { where: { status: "DONE" }, orderBy: { createdAt: "desc" }, take: 1, select: { severity: true, needs: true, fit: true } },
+      socialAudits: { orderBy: { createdAt: "desc" }, take: 30, select: { platform: true, score: true, issues: true, createdAt: true } },
       interactions: {
         where: { OR: [{ direction: "IN" }, { type: "CALL" }] },
         select: { direction: true, type: true, outcome: true, classification: true },
@@ -40,8 +43,11 @@ export async function rescoreLeads(where: { leadIds: string[] } | { userId: stri
   for (const l of leads) {
     const p = prefs.get(l.userId);
     const audit = l.audits[0];
+    // Website needs + a marketing need from weak social profiles. null = never audited for needs.
+    const social = socialNeed(latestPerPlatform(l.socialAudits));
+    const allNeeds = audit?.needs ? mergeNeeds(audit.needs as ServiceNeed[], social) : social ? [social] : null;
     const { score, reason } = computeScore({
-      needs: audit?.needs ? offeredNeeds(audit.needs as ServiceNeed[], p?.offeredServices ?? []) : null,
+      needs: allNeeds ? offeredNeeds(allNeeds, p?.offeredServices ?? []) : null,
       fit: (audit?.fit as Fit | null) ?? null,
       auditSeverity: audit?.severity ?? null,
       hasProblemNote: !!l.problemFound,
@@ -58,8 +64,9 @@ export async function rescoreLeads(where: { leadIds: string[] } | { userId: stri
       won: !!l.stage?.isWon,
       lost: !!l.stage?.isLost,
     });
-    if (score !== l.score || reason !== l.scoreReason) {
-      await prisma.lead.update({ where: { id: l.id }, data: { score, scoreReason: reason } });
+    const needs = needKeys(allNeeds);
+    if (score !== l.score || reason !== l.scoreReason || needs.join() !== l.needs.join()) {
+      await prisma.lead.update({ where: { id: l.id }, data: { score, scoreReason: reason, needs } });
       changed++;
     }
   }

@@ -286,6 +286,7 @@ automatic fallback. Keys whose last test failed are tried last.
 |---|---|---|---|
 | **Research** | lead + website | Fetches the homepage and up to 2 "about/services" pages, extracts readable text (trafilatura / BeautifulSoup), LLM summarizes — facts only | summary, services, audience, location, brand tone, personalization hooks |
 | **Audit** | lead website | See §6.6 — free checks + Lighthouse, then the LLM rewrites findings in plain English (optional) | ranked problems, summary, outreach hook, severity, scores |
+| **Social** | one social profile | See §6.8 — YouTube data, or pasted text/screenshot read by the LLM, or typed numbers; then rules | metrics, ranked issues, health score, summary, hook |
 | **Script writer** | lead, profile, research, audit, tone, language | One LLM call per requested kind, run in parallel | Loom script (timestamped sections), call script (6+ objections, voicemail), cold email + 3–4 follow-ups (subject options), Instagram/LinkedIn/Facebook DMs |
 | **Follow-up** | lead, recent history, step info | Reads the last 12 interactions plus the 5 most relevant older ones (semantic search, §6.7); decides the best next action | action (email/call/loom/dm/wait/stop), reason, subject, body |
 | **Reply classifier** | pasted reply + history | Classifies the reply and drafts an answer | label, confidence, summary, remind-in-days, suggested subject/response |
@@ -369,6 +370,40 @@ opportunities** (meters + needs with reasons), problems, and details including b
   and retrieves the most similar past messages, so long histories still fit in a small prompt.
 
 ---
+
+### 6.8 Social media audit
+
+Lead page → **Social** tab (`components/ai/social-panel.tsx`). Hard rule 3 holds: LeadFlow never
+logs into or scrapes Instagram, Facebook, LinkedIn, TikTok or X.
+
+- **From their website (free, automatic):** `siteSocialIssues()` in `src/lib/social.ts` reads the
+  latest website audit: no social presence at all, a site that doesn't link its profiles, profiles
+  not linked, broken social links, and missing Open Graph tags (poor share previews).
+- **Per platform.** Each saved profile, plus any the website links to, gets a card with **Audit**:
+  - **YouTube:** *Fetch channel stats* uses the official **YouTube Data API** with your own free key
+    (Settings → Integrations, stored AES-256-GCM encrypted, tested on save). It reads subscribers,
+    video count, upload dates, average views and the description. Without a key, YouTube's public RSS
+    feed works for `/channel/UC…` links (latest 15 uploads; no subscriber count).
+  - **Other platforms (assisted):** you open the profile and paste its text and/or a screenshot. The
+    screenshot can be pasted with Ctrl+V and is shrunk to 1600 px JPEG in the browser. The `social`
+    agent (`apps/agents/app/agents.py`, prompt `social.md`) uses your AI key to extract the visible
+    metrics and up to 4 content issues numbers can't show, plus a summary and hook. Needs a
+    vision-capable model (the defaults are).
+  - **Manual (free):** type followers, last post date, posts in the last 30 days, and whether there's a
+    website link / contact button / complete profile. Typed values always win over extracted ones.
+- **Rules** (`apps/agents/app/social.py`, free): no posts in 1–3+ months, fewer than one post a week,
+  empty profile, very small audience (not on LinkedIn), engagement under 1%, low video views, no
+  website link, no contact/booking button, incomplete profile, weak bio, inconsistent name. Each
+  issue costs points (high 25 / medium 12 / low 5) from a **health score** of 100.
+- **Saved** as `SocialAudit` rows (newest per platform shown). An audited link that wasn't saved
+  on the lead is added to its socials.
+- **Used for selling:** profiles scoring under 70 become a *Digital Marketing* need (under 40 =
+  high) merged into the lead's needs and score (`socialNeed`/`mergeNeeds`, run in `rescore.ts`).
+  The script writer and follow-up drafts receive lines like "Instagram: No Instagram posts in 5
+  months" (`socialContext()` in `src/lib/ai/run.ts`), and part of the script cache key.
+- **Privacy:** the YouTube key and screenshots are passed to the agents service per run and kept
+  out of LangGraph's Postgres checkpoints (`UNCHECKPOINTED` in `app/main.py`). The data export omits
+  the encrypted key.
 
 ## 7. Scripts and templates
 

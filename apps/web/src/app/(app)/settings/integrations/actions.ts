@@ -88,3 +88,35 @@ export async function sendTestWebhook(): Promise<ActionResult> {
     return fail("Couldn't reach the webhook URL. Is n8n running? (docker compose up -d n8n)");
   }
 }
+
+const youtubeKeySchema = z.object({ key: z.string().trim().min(20, "That doesn't look like a Google API key").max(200) });
+
+/** Saves the optional YouTube Data API key (encrypted) after a 1-unit test call. */
+export async function saveYoutubeKey(input: z.input<typeof youtubeKeySchema>): Promise<ActionResult> {
+  const userId = await requireUserId();
+  const parsed = youtubeKeySchema.safeParse(input);
+  if (!parsed.success) return firstIssue(parsed.error);
+  const { key } = parsed.data;
+  try {
+    const res = await fetch(`https://www.googleapis.com/youtube/v3/channels?part=id&forHandle=%40YouTube&key=${encodeURIComponent(key)}`, {
+      signal: AbortSignal.timeout(10_000),
+    });
+    if (!res.ok) {
+      const body = (await res.json().catch(() => null)) as { error?: { message?: string } } | null;
+      return fail(`YouTube rejected the key: ${body?.error?.message ?? `HTTP ${res.status}`}`);
+    }
+  } catch {
+    return fail("Couldn't reach YouTube to test the key. Try again.");
+  }
+  await getSettings(userId);
+  await prisma.settings.update({ where: { userId }, data: { youtubeApiKeyEnc: encryptSecret(key), youtubeApiKeyLast4: key.slice(-4) } });
+  revalidatePath("/settings/integrations");
+  return { ok: true, message: "YouTube key saved" };
+}
+
+export async function removeYoutubeKey(): Promise<ActionResult> {
+  const userId = await requireUserId();
+  await prisma.settings.update({ where: { userId }, data: { youtubeApiKeyEnc: null, youtubeApiKeyLast4: null } });
+  revalidatePath("/settings/integrations");
+  return { ok: true, message: "YouTube key removed" };
+}

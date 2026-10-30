@@ -6,7 +6,7 @@ import { useRouter } from "next/navigation";
 export type AgentDone = { cached?: boolean; warnings?: string[]; [key: string]: unknown };
 
 /** Starts an AI task via /api/ai/[task] and follows its SSE progress stream. */
-export function useAgentTask(task: "research" | "audit" | "scripts") {
+export function useAgentTask(task: "research" | "audit" | "social" | "scripts") {
   const router = useRouter();
   const [running, setRunning] = useState(false);
   const [progress, setProgress] = useState<string[]>([]);

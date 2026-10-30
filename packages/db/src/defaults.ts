@@ -24,6 +24,7 @@ export const DEFAULT_MODELS = {
 export const AGENT_NAMES = [
   "research",
   "audit",
+  "social",
   "script_writer",
   "followup",
   "reply_classifier",

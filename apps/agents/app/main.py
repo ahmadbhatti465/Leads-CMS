@@ -14,7 +14,7 @@ from fastapi import Depends, FastAPI, Header, HTTPException, Query
 from fastapi.responses import JSONResponse
 from langgraph.checkpoint.memory import InMemorySaver
 from langgraph.types import Command
-from pydantic import BaseModel
+from pydantic import BaseModel, SecretStr
 from sse_starlette.sse import EventSourceResponse
 
 from . import db, embeddings, graph
@@ -31,6 +31,7 @@ from .schemas import (
     ResearchRequest,
     ReviewRequest,
     ScriptsRequest,
+    SocialRequest,
     UsageEntry,
 )
 
@@ -87,8 +88,20 @@ async def health() -> dict[str, Any]:
 # ───────────── Running the graph ─────────────
 
 
+UNCHECKPOINTED = ("youtube_api_key", "image")
+
+
+def _extras(req: AgentRequest) -> dict[str, Any]:
+    out: dict[str, Any] = {}
+    for name in UNCHECKPOINTED:
+        value = getattr(req, name, None)
+        if value is not None:
+            out[name] = value.get_secret_value() if isinstance(value, SecretStr) else value
+    return out
+
+
 def _initial_state(task: str, req: AgentRequest) -> dict[str, Any]:
-    request = req.model_dump(mode="json", exclude={"providers"})
+    request = req.model_dump(mode="json", exclude={"providers", *UNCHECKPOINTED})
     return {"task": task, "request": request, "lead": request["lead"], "usage": [], "warnings": []}
 
 
@@ -108,7 +121,7 @@ async def _finish(thread_id: str) -> AgentResponse:
 async def _run(task: str, req: AgentRequest, stream: bool):
     thread_id = str(uuid.uuid4())
     config = {"configurable": {"thread_id": thread_id}, "recursion_limit": 20}
-    graph.register_providers(thread_id, req.providers)
+    graph.register_providers(thread_id, req.providers, _extras(req))
     state = _initial_state(task, req)
 
     if not stream:
@@ -144,6 +157,11 @@ async def research(req: ResearchRequest, stream: bool = Query(False)):
 @app.post("/audit", dependencies=[Depends(require_secret)])
 async def audit(req: AuditRequest, stream: bool = Query(False)):
     return await _run("audit", req, stream)
+
+
+@app.post("/social", dependencies=[Depends(require_secret)])
+async def social(req: SocialRequest, stream: bool = Query(False)):
+    return await _run("social", req, stream)
 
 
 @app.post("/scripts", dependencies=[Depends(require_secret)])

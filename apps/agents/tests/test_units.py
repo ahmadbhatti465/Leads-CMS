@@ -1,3 +1,5 @@
+from datetime import date
+
 import pytest
 from bs4 import BeautifulSoup
 
@@ -10,7 +12,8 @@ from app.context import history_block, seller
 from app.llm import LangChainRunner, explain_error
 from app.pricing import estimate_cost
 from app.prompts import PROMPTS_DIR, prompt
-from app.schemas import HistoryItem, Profile, ProviderConfig, ResearchResult
+from app.schemas import HistoryItem, Profile, ProviderConfig, ResearchResult, SocialMetrics
+from app.social import health, parse_youtube_rss, rule_issues, youtube_ref
 
 HTML = """
 <html lang="en"><head>
@@ -239,3 +242,31 @@ def test_signals_ignore_words_in_text():
 def test_blocked_site_is_not_a_need():
     raw = {"blocked": True, "error": "The site blocks automated checks (HTTP 429)."}
     assert service_needs(raw) == [] and rule_problems(raw) == [] and fit(raw).budget == 0
+
+
+def test_youtube_ref():
+    assert youtube_ref("https://www.youtube.com/channel/UCabc123") == ("id", "UCabc123")
+    assert youtube_ref("youtube.com/@SmileCraft/videos") == ("handle", "@SmileCraft")
+    assert youtube_ref("https://youtube.com/user/smile") == ("username", "smile")
+    assert youtube_ref("https://youtube.com/watch?v=x") is None
+
+
+def test_youtube_rss_parse():
+    xml = """<?xml version="1.0"?><feed xmlns:media="http://search.yahoo.com/mrss/" xmlns="http://www.w3.org/2005/Atom">
+    <title>SmileCraft</title><published>2015-01-01T00:00:00+00:00</published>
+    <entry><published>2026-10-20T10:00:00+00:00</published><media:group><media:community><media:statistics views="120"/></media:community></media:group></entry>
+    <entry><published>2026-08-01T10:00:00+00:00</published><media:group><media:community><media:statistics views="80"/></media:community></media:group></entry>
+    </feed>"""
+    m = parse_youtube_rss(xml, date(2026, 10, 30))
+    assert m.handle == "SmileCraft" and m.last_post_date == "2026-10-20"
+    assert m.posts_last_30_days == 1 and m.avg_views == 100
+
+
+def test_social_rules_and_health():
+    today = date(2026, 10, 30)
+    assert rule_issues("instagram", SocialMetrics(posts=0), today)[0].title == "Empty Instagram profile"
+    weeks = rule_issues("linkedin", SocialMetrics(last_post_date="2026-09-01", followers=50), today)
+    assert [p.title for p in weeks] == ["No LinkedIn posts for 8 weeks"]  # small audience is normal on LinkedIn
+    yt = rule_issues("youtube", SocialMetrics(followers=10_000, avg_views=200, has_contact_button=False), today)
+    assert [p.title for p in yt] == ["Videos get few views"]
+    assert health([]) == 100 and health(rule_issues("x", SocialMetrics(posts=0, profile_complete=False), today)) == 63

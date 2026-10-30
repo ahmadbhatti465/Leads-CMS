@@ -96,6 +96,7 @@ class LLMRunner(Protocol):
         user: str,
         providers: list[ProviderConfig],
         temperature: float = 0.4,
+        images: list[str] | None = None,
     ) -> tuple[T, list[UsageEntry]]: ...
 
 
@@ -111,13 +112,18 @@ class LangChainRunner:
         user: str,
         providers: list[ProviderConfig],
         temperature: float = 0.4,
+        images: list[str] | None = None,
     ) -> tuple[T, list[UsageEntry]]:
+        """`images` are data URLs (screenshots); every supported provider accepts this format."""
         if not providers:
             raise AgentError("No AI provider is set up. Add an API key in Settings → AI providers.", 400)
 
         usage: list[UsageEntry] = []
         errors: list[str] = []
-        messages = [SystemMessage(content=system), HumanMessage(content=user)]
+        content: str | list = (
+            [{"type": "text", "text": user}, *({"type": "image_url", "image_url": {"url": url}} for url in images)] if images else user
+        )
+        messages = [SystemMessage(content=system), HumanMessage(content=content)]
         settings = get_settings()
 
         for cfg in providers:

@@ -4,6 +4,7 @@ import { notFound } from "next/navigation";
 import { CalendarClock, ExternalLink, Globe, Mail, MessageCircle, Pencil, Phone } from "lucide-react";
 import { prisma } from "@leadflow/db";
 import { AuditPanel, type AuditView } from "@/components/ai/audit-panel";
+import { SocialPanel, type SocialAuditView, type SocialProfile } from "@/components/ai/social-panel";
 import { ResearchCard, type Research } from "@/components/ai/research-card";
 import { ScriptsPanel, type ScriptView } from "@/components/ai/scripts-panel";
 import { CopyButton } from "@/components/copy-button";
@@ -20,6 +21,7 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { getSettings, requireUserId } from "@/lib/session";
 import { daysFromNow, formatDate, relativeTime, toDateInput } from "@/lib/time";
 import { offeredNeeds, type Fit, type ServiceNeed } from "@/lib/services";
+import { latestPerPlatform, siteSocialIssues, type SocialIssue, type SocialMetrics, type SocialPlatformKey } from "@/lib/social";
 
 export async function generateMetadata({ params }: PageProps<"/leads/[id]">): Promise<Metadata> {
   const { id } = await params;
@@ -55,6 +57,7 @@ export default async function LeadPage({ params }: PageProps<"/leads/[id]">) {
       interactions: { orderBy: { occurredAt: "desc" }, take: 300 },
       scripts: { orderBy: [{ kind: "asc" }, { version: "desc" }] },
       audits: { orderBy: { createdAt: "desc" }, take: 1 },
+      socialAudits: { orderBy: { createdAt: "desc" }, take: 30 },
       tasks: { where: { status: { in: ["OPEN", "SNOOZED"] } }, orderBy: { dueAt: "asc" } },
       meetings: { where: { startsAt: { gte: daysFromNow(-1) } }, orderBy: { startsAt: "asc" } },
       enrollments: { where: { status: { in: ["ACTIVE", "PAUSED"] } }, include: { sequence: { select: { name: true } } } },
@@ -111,6 +114,28 @@ export default async function LeadPage({ params }: PageProps<"/leads/[id]">) {
       }
     : null;
 
+  // Social tab: saved profiles + any the website links to, and the newest audit of each.
+  const siteRaw = a?.status === "DONE" ? (a.raw as Record<string, unknown> | null) : null;
+  const onSite = ((siteRaw?.page as { socials_on_site?: Record<string, string> } | undefined)?.socials_on_site ?? {}) as Record<string, string>;
+  const socialProfiles: SocialProfile[] = [
+    ...lead.socials.map((s) => ({ platform: s.platform as SocialPlatformKey, url: s.url, fromSite: false })),
+    ...Object.entries(onSite)
+      .map(([name, url]) => ({ platform: name.toUpperCase() as SocialPlatformKey, url, fromSite: true }))
+      .filter((p) => !lead.socials.some((s) => s.platform === p.platform)),
+  ];
+  const socialAudits: SocialAuditView[] = latestPerPlatform(lead.socialAudits).map((s) => ({
+    id: s.id,
+    platform: s.platform as SocialPlatformKey,
+    url: s.url,
+    source: s.source,
+    metrics: s.metrics as SocialMetrics,
+    issues: s.issues as SocialIssue[],
+    score: s.score,
+    summary: s.summary,
+    hook: s.hook,
+    createdLabel: formatDate(s.createdAt, tz, true),
+  }));
+
   const timeline: TimelineItem[] = lead.interactions.map((i) => ({
     id: i.id,
     type: i.type,
@@ -164,6 +189,7 @@ export default async function LeadPage({ params }: PageProps<"/leads/[id]">) {
             <TabsTrigger value="timeline">Timeline ({timeline.length})</TabsTrigger>
             <TabsTrigger value="scripts">Scripts{scripts.length ? ` (${scripts.length})` : ""}</TabsTrigger>
             <TabsTrigger value="audit">Audit</TabsTrigger>
+            <TabsTrigger value="social">Social</TabsTrigger>
             <TabsTrigger value="tasks">Tasks{lead.tasks.length ? ` (${lead.tasks.length})` : ""}</TabsTrigger>
           </TabsList>
 
@@ -253,6 +279,17 @@ export default async function LeadPage({ params }: PageProps<"/leads/[id]">) {
 
           <TabsContent value="audit">
             <AuditPanel leadId={lead.id} hasWebsite={!!lead.website} audit={audit} />
+          </TabsContent>
+
+          <TabsContent value="social">
+            <SocialPanel
+              leadId={lead.id}
+              profiles={socialProfiles}
+              audits={socialAudits}
+              siteIssues={siteSocialIssues(siteRaw, lead.socials)}
+              websiteAudited={!!siteRaw}
+              hasYoutubeKey={!!settings.youtubeApiKeyEnc}
+            />
           </TabsContent>
 
           <TabsContent value="tasks">

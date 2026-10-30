@@ -99,11 +99,13 @@ def build_context(
     profile: Profile,
     research: ResearchResult | None = None,
     audit: AuditDigest | None = None,
+    social: list[str] | None = None,
 ) -> str:
     sections = [
         ("LEAD", lead_block(lead)),
         ("ABOUT THEIR BUSINESS", research_block(research)),
         ("PROBLEMS FOUND ON THEIR WEBSITE", audit_block(audit, list(profile.offered_services))),
+        ("THEIR SOCIAL MEDIA", "\n".join(f"- {x}" for x in social[:6]) if social else None),
         ("ME (THE SENDER)", profile_block(profile)),
     ]
     return "\n\n".join(f"## {title}\n{body}" for title, body in sections if body)

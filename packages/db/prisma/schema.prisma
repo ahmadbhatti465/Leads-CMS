@@ -198,11 +198,13 @@ model Settings {
   monthlyBudgetUsd Decimal?   @db.Decimal(10, 2)
 
   // Notifications
-  telegramTokenEnc String?
-  telegramChatId   String?
-  digestEnabled    Boolean @default(false)
-  digestTime       String  @default("08:30") // HH:mm in timezone
-  digestLastSentOn String? // yyyy-mm-dd (user's timezone) — prevents double digests
+  telegramTokenEnc   String?
+  youtubeApiKeyEnc   String? // AES-256-GCM; optional free YouTube Data API key for social audits
+  youtubeApiKeyLast4 String?
+  telegramChatId     String?
+  digestEnabled      Boolean @default(false)
+  digestTime         String  @default("08:30") // HH:mm in timezone
+  digestLastSentOn   String? // yyyy-mm-dd (user's timezone) — prevents double digests
 
   // Integrations (n8n etc.)
   integrationTokenHash   String?   @unique // sha256 of the API token; the token itself is shown once
@@ -294,6 +296,7 @@ model Lead {
   interactions Interaction[]
   scripts      Script[]
   audits       Audit[]
+  socialAudits SocialAudit[]
   enrollments  SequenceEnrollment[]
   tasks        Task[]
   deals        Deal[]
@@ -507,6 +510,25 @@ model Task {
 }
 
 // ───────────────────────────── Audit ─────────────────────────────
+
+// One audit of one social profile. Never scraped: YouTube official data, or what the user pasted/typed.
+model SocialAudit {
+  id        String         @id @default(cuid())
+  leadId    String
+  lead      Lead           @relation(fields: [leadId], references: [id], onDelete: Cascade)
+  platform  SocialPlatform
+  url       String?
+  source    String // youtube_api | youtube_rss | assisted | manual
+  metrics   Json // followers, last_post_date, posts_last_30_days, has_link_in_bio, …
+  issues    Json // [{ title, detail, impact, category, fix }]
+  score     Int // 0–100 profile health, higher = fewer problems
+  summary   String?
+  hook      String?
+  createdAt DateTime       @default(now())
+  updatedAt DateTime       @updatedAt
+
+  @@index([leadId, platform, createdAt])
+}
 
 model Audit {
   id                String    @id @default(cuid())

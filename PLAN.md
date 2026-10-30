@@ -81,7 +81,7 @@ so team members can be added later.
 | Model | Key fields |
 |---|---|
 | User | email (unique), passwordHash, name, role |
-| Settings | userId (1:1), profile (myName, signature, services, offeredServices[], portfolioLinks, pastResults), bookingLink, dailyEmailLimit, timezone (Asia/Karachi), workingHours, defaultCountry (PK), defaultProvider/model, agentOverrides (json), monthlyBudgetUsd, optOutFooterEnabled/Text, preferredNiches[], telegramChatId, telegramTokenEnc, digestTime, digestLastSentOn, quietHours, integrationTokenHash/Last4/UsedAt (n8n API token, SHA-256 only), webhookUrl, webhookSecretEnc, webhookEvents[] |
+| Settings | userId (1:1), profile (myName, signature, services, offeredServices[], portfolioLinks, pastResults), bookingLink, youtubeApiKeyEnc/Last4, dailyEmailLimit, timezone (Asia/Karachi), workingHours, defaultCountry (PK), defaultProvider/model, agentOverrides (json), monthlyBudgetUsd, optOutFooterEnabled/Text, preferredNiches[], telegramChatId, telegramTokenEnc, digestTime, digestLastSentOn, quietHours, integrationTokenHash/Last4/UsedAt (n8n API token, SHA-256 only), webhookUrl, webhookSecretEnc, webhookEvents[] |
 | ApiKey | userId, provider (OPENAI/GEMINI/ANTHROPIC, unique per user), ciphertext, iv, tag, last4, lastTestedAt, lastTestOk |
 | PipelineStage | userId, name, key, order, color, isWon, isLost |
 | Lead | userId, name, firstName, company, email, phone, website, websiteDomain, country, city, niche, source, notes, problemFound, needs[] (service keys), score, scoreReason, dealValue, stageId, nextFollowUpAt, lastContactedAt, customValues (json), deletedAt (soft delete) — indexes on (userId, stageId), email, phone, websiteDomain, nextFollowUpAt, score |
@@ -94,6 +94,7 @@ so team members can be added later.
 | Sequence / SequenceStep | name, isActive / order, dayOffset, channel, mode (TEMPLATE/AI), templateId, variantB templateId (A/B) |
 | SequenceEnrollment | leadId, sequenceId, status (ACTIVE/PAUSED/COMPLETED/STOPPED), currentStep, nextRunAt, pausedReason |
 | Task | userId, leadId, enrollmentId, stepId, type (EMAIL/CALL/LOOM/DM/FOLLOWUP/REMINDER/MEETING), title, dueAt, status (OPEN/DONE/SKIPPED/SNOOZED), draft (json), variant |
+| SocialAudit | leadId, platform, url, source (youtube_api/youtube_rss/assisted/manual), metrics (json), issues (json), score (health 0–100), summary, hook |
 | Audit | leadId, url, status, raw (json, incl. signals + hiring), lighthouseMobile/Desktop (json), problems (json ranked), hook, summary, severity score, needs (json), fit (json) |
 | Notification / NotificationPreference | userId, type, title, body, link, readAt / type, inApp, push, telegram |
 | PushSubscription | userId, endpoint, p256dh, auth |
@@ -113,7 +114,7 @@ State: `lead, history, audit, research, scripts, request, next_action, reply, cl
 
 Nodes: `research_node` → `audit_node` → `script_writer_node`; `followup_node` (RAG over pgvector
 history); `reply_classifier_node`; `human_review` (LangGraph `interrupt`). Every node returns a
-Pydantic model. Entry routing by `request.task`. Endpoints `POST /research | /audit | /scripts |
+Pydantic model. Entry routing by `request.task`. Endpoints `POST /research | /audit | /social | /scripts |
 /followup | /classify` (+ `?stream=1` SSE), `/embed`, `/health`. Prompts in `apps/agents/prompts/*.md`.
 
 ---
@@ -200,9 +201,11 @@ services and can pay. Done in this order:
       Settings → Profile "Services you sell"; n8n audit API returns needs/fit
 - [x] New score: need 30 · can afford 20 · buying signals 15 · contact 10 · engagement 15 · niche 10
 - [ ] Rough deal-size estimate per need (later — needs the user's price list)
-- [ ] Social media audit: from their own site (missing/broken/mismatched links, OG tags), YouTube Data
-      API (free), and assisted mode for Instagram/Facebook/LinkedIn/TikTok (user pastes profile text or
-      screenshot → AI finds issues; no scraping) → Social score + issues + hook
+- [x] Social media audit (lead → Social tab): website-derived checks (free); YouTube via official Data API
+      (user's free key, encrypted) or public RSS for /channel/ links; assisted mode for Instagram/Facebook/
+      LinkedIn/TikTok/X (pasted text or screenshot → `social` agent with image input) or typed numbers
+      (free); rule-based issues + health score + hook; `SocialAudit` table; weak profiles → marketing need
+      in score; social findings fed to scripts and follow-ups; key/screenshots never checkpointed
 - [ ] Fast triage: quick HTML-only pass on every lead, Lighthouse + AI only above a threshold, batched in the worker
 - [ ] Agency lead sources (official/free): HN "Who is hiring", remote-job RSS, Product Hunt API, company registries
 
@@ -210,16 +213,18 @@ services and can pay. Done in this order:
 
 ## Current status (2026-10-30)
 
-Phases 1–6 are done. Phase 7 is in progress: prompts follow the profile, service-need
-detection and the new score are done (branch `phase-7-agency-fit`). Checks: `npm run typecheck`,
-`npm run lint`, 65 Vitest tests, 28 pytest tests, ruff — all green. The new signals were also
-checked against live sites.
+Phases 1–6 are done. Phase 7 is in progress: prompts follow the profile, service-need detection,
+the new score and the social media audit are done (branch `phase-7-agency-fit`). Checks:
+`npm run typecheck`, `npm run lint`, 73 Vitest tests, 35 pytest tests, ruff, production build — all
+green. Signals and the YouTube feed were also checked against live sites.
 **Actions for the user:**
-- Run migration `20261030120000_service_needs`: start Docker Desktop, `npm run services:up`, then
-  `cd packages/db && npx prisma migrate deploy`. It was written by hand because Docker was off.
+- Run migrations `20261030120000_service_needs` and `20261030150000_social_audits`: start Docker
+  Desktop, `npm run services:up`, then `cd packages/db && npx prisma migrate deploy`. Both were
+  written by hand because Docker was off.
+- Optional: add a YouTube Data API key in Settings → Integrations.
 - Fill in Settings → Profile → business name, description, and tick **Services you sell**.
 - Re-run audits (Force) on existing leads to get needs/fit; until then their score uses severity.
-Next: social media audit, then fast triage, then agency lead sources.
+Next: fast triage, then agency lead sources.
 
 **Open items**
 - [ ] AI keys: a Gemini key is saved and set as default, but Google answers "free tier is not

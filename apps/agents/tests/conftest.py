@@ -23,6 +23,8 @@ from app.schemas import (  # noqa: E402
     Problem,
     ReplyClassification,
     ResearchResult,
+    SocialExtraction,
+    SocialMetrics,
     UsageEntry,
 )
 
@@ -62,6 +64,12 @@ CANNED = {
     ),
     DmScript: DmScript(opener="Hey! Love the clinic.", follow_up="Just bumping this"),
     FollowupDraft: FollowupDraft(action="email", reason="No reply yet", subject="re: quick question", body="Hi again"),
+    SocialExtraction: SocialExtraction(
+        metrics=SocialMetrics(handle="smilecraft", followers=2400, last_post_date="2026-06-02", avg_likes=8, avg_comments=1, has_link_in_bio=False),
+        issues=[Problem(title="Blurry photos", detail="Several posts use blurry phone photos.", impact="low", category="social", fix="Shoot in daylight.")],
+        summary="Quiet since June.",
+        hook="Your Instagram has lovely smile makeovers, but nothing new since June.",
+    ),
     ReplyClassification: ReplyClassification(
         label="NOT_NOW", confidence=0.9, summary="Busy until Eid", remind_in_days=45, suggested_response="No problem!"
     ),
@@ -73,10 +81,12 @@ class FakeRunner:
 
     def __init__(self, fail_agents: set[str] | None = None):
         self.calls: list[tuple[str, type]] = []
+        self.images: list[str] | None = None
         self.fail_agents = fail_agents or set()
 
-    async def structured(self, *, agent, schema, system, user, providers, temperature=0.4):
+    async def structured(self, *, agent, schema, system, user, providers, temperature=0.4, images=None):
         self.calls.append((agent, schema))
+        self.images = images
         if not providers:
             from app.llm import AgentError
 

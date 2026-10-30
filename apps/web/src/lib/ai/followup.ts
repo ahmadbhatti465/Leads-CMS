@@ -8,6 +8,7 @@ import { advanceStageTo, changeStage } from "@/lib/leads/service";
 import { loadSettings } from "@/lib/settings";
 import { AgentsError, auditDigest, callAgent, leadPayload, profilePayload } from "./agents-client";
 import { resolveProviders } from "./providers";
+import { socialContext } from "./run";
 import { logUsage } from "./usage";
 import { emitSoon } from "@/lib/integrations";
 
@@ -70,6 +71,7 @@ export async function draftTaskWithAi(taskId: string): Promise<TaskDraft> {
         history,
         research: lead.research ?? null,
         audit: auditDigest(audit),
+        social: (await socialContext(lead.id, audit?.raw, lead.socials)).social,
       },
       180_000,
     );

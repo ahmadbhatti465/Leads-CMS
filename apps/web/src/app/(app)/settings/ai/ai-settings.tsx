@@ -30,6 +30,7 @@ export type ProviderView = {
 const AGENT_LABELS: Record<string, { label: string; hint: string }> = {
   research: { label: "Research", hint: "Summarizes the lead's business from their website" },
   audit: { label: "Audit summary", hint: "Turns raw audit findings into a ranked problem list" },
+  social: { label: "Social audit", hint: "Reads pasted social profiles and screenshots (needs a model that accepts images)" },
   script_writer: { label: "Script writer", hint: "Loom, call, email and DM scripts" },
   followup: { label: "Follow-up drafts", hint: "Drafts the next message from conversation history" },
   reply_classifier: { label: "Reply classifier", hint: "Classifies pasted replies (cheap model is fine)" },

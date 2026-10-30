@@ -13,10 +13,10 @@ export async function GET() {
   if (!userId) return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
 
   const leadWhere = { lead: { userId } };
-  const [user, settings, stages, tags, customFields, leads, interactions, scripts, audits, templates, sequences, enrollments, tasks, meetings, deals, dnc, notifications, aiUsage] =
+  const [user, settings, stages, tags, customFields, leads, interactions, scripts, audits, socialAudits, templates, sequences, enrollments, tasks, meetings, deals, dnc, notifications, aiUsage] =
     await Promise.all([
       prisma.user.findUniqueOrThrow({ where: { id: userId }, select: { id: true, email: true, name: true, createdAt: true } }),
-      prisma.settings.findUnique({ where: { userId }, omit: { telegramTokenEnc: true } }),
+      prisma.settings.findUnique({ where: { userId }, omit: { telegramTokenEnc: true, youtubeApiKeyEnc: true } }),
       prisma.pipelineStage.findMany({ where: { userId } }),
       prisma.tag.findMany({ where: { userId } }),
       prisma.customField.findMany({ where: { userId } }),
@@ -24,6 +24,7 @@ export async function GET() {
       prisma.interaction.findMany({ where: leadWhere }),
       prisma.script.findMany({ where: leadWhere }),
       prisma.audit.findMany({ where: leadWhere }),
+      prisma.socialAudit.findMany({ where: leadWhere }),
       prisma.template.findMany({ where: { userId } }),
       prisma.sequence.findMany({ where: { userId }, include: { steps: true } }),
       prisma.sequenceEnrollment.findMany({ where: leadWhere }),
@@ -49,6 +50,7 @@ export async function GET() {
       interactions,
       scripts,
       audits,
+      socialAudits,
       templates,
       sequences,
       enrollments,
