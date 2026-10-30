@@ -187,13 +187,30 @@ Pydantic model. Entry routing by `request.task`. Endpoints `POST /research | /au
 - [x] Tested end to end locally (20 OSM leads imported; webhook → enrich → audit; booking → meeting)
 - [x] Docs: `integrations/n8n/README.md`, README, WORKING.md, CLAUDE.md
 
+### Phase 7 — Agency fit: find leads that need *our* services
+The user runs a software agency (web, mobile, AI/ML, cloud/DevOps, digital marketing, UI/UX,
+n8n automation, QA & testing), not only SEO. Goal: surface leads that actually need those
+services and can pay. Done in this order:
+- [x] Prompts follow the profile: `$seller` (business name + services from Settings → Profile)
+      replaces the hard-coded "freelance SEO & web developer"; outreach pitches the single best-fit service
+- [ ] Service-need detection: cheap homepage signals (tech stack/CMS age, store platform, app-store
+      links, chat/booking, analytics & ad pixels, security headers, careers page hiring devs) → per-service
+      opportunities with reason + rough deal size
+- [ ] New score: need · ability to pay · intent · reachability · engagement (replaces "more problems = better")
+- [ ] Social media audit: from their own site (missing/broken/mismatched links, OG tags), YouTube Data
+      API (free), and assisted mode for Instagram/Facebook/LinkedIn/TikTok (user pastes profile text or
+      screenshot → AI finds issues; no scraping) → Social score + issues + hook
+- [ ] Fast triage: quick HTML-only pass on every lead, Lighthouse + AI only above a threshold, batched in the worker
+- [ ] Agency lead sources (official/free): HN "Who is hiring", remote-job RSS, Product Hunt API, company registries
+
 ---
 
-## Current status (2026-10-29)
+## Current status (2026-10-30)
 
-All six phases are done. Checks: `npm run typecheck`, `npm run lint`, 63 Vitest tests, 21 pytest
-tests, ruff, production build — all green. Nothing committed since the initial commit (the n8n work
-is uncommitted in the working tree).
+Phases 1–6 are done; Phase 7 is in progress (prompts now follow the profile). Checks:
+`npm run typecheck`, `npm run lint`, 63 Vitest tests, 23 pytest tests, ruff — all green.
+**Action for the user:** fill in Settings → Profile → business name and services, since every AI
+prompt is now built from them.
 
 **Open items**
 - [ ] AI keys: a Gemini key is saved and set as default, but Google answers "free tier is not

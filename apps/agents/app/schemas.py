@@ -146,7 +146,7 @@ class Problem(BaseModel):
     detail: str = Field(description="One or two sentences: what is wrong and why it costs them customers")
     impact: Literal["high", "medium", "low"]
     category: Literal["performance", "seo", "mobile", "security", "content", "social", "accessibility", "other"]
-    fix: str = Field(description="One-sentence fix idea a freelancer could offer")
+    fix: str = Field(description="One-sentence fix idea, using one of the services the sender offers")
 
 
 class AuditInsights(BaseModel):
@@ -247,7 +247,7 @@ class ReplyClassification(BaseModel):
     )
     suggested_subject: str | None = None
     suggested_response: str | None = Field(
-        default=None, description="Short reply the freelancer could send; empty for UNSUBSCRIBE"
+        default=None, description="Short reply the sender could send; empty for UNSUBSCRIBE"
     )
 
 

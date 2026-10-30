@@ -101,7 +101,7 @@ def rule_problems(raw: dict[str, Any]) -> list[Problem]:
 
 
 def severity(problems: list[Problem], raw: dict[str, Any]) -> int:
-    """0-100: higher means more problems = bigger opportunity for the freelancer."""
+    """0-100: higher means more problems = bigger opportunity for the sender."""
     score = sum(IMPACT_WEIGHT[p.impact] for p in problems)
     perf = _score(raw.get("lighthouse", {}).get("mobile"), "performance")
     if perf is not None:

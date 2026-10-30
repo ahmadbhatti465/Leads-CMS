@@ -3,10 +3,11 @@ import pytest
 from app.audit.checks import analyze_html
 from app.audit.lighthouse import summarize
 from app.audit.rules import rule_problems, severity
-from app.context import history_block
+from app.context import history_block, seller
 from app.llm import LangChainRunner, explain_error
 from app.pricing import estimate_cost
-from app.schemas import HistoryItem, ProviderConfig, ResearchResult
+from app.prompts import PROMPTS_DIR, prompt
+from app.schemas import HistoryItem, Profile, ProviderConfig, ResearchResult
 
 HTML = """
 <html lang="en"><head>
@@ -154,3 +155,17 @@ async def test_runner_reports_all_failures(monkeypatch):
             providers=[ProviderConfig(provider="ANTHROPIC", model="claude-haiku-5-5", api_key="k")],
         )
     assert "took too long" in exc.value.message
+
+
+def test_seller_uses_profile_services():
+    me = seller(Profile(business_name="Acme Labs", services="Web Development, Mobile Apps,\n n8n automation"))
+    assert me == "Acme Labs, a digital services company (services offered: Web Development, Mobile Apps, n8n automation)"
+    assert "web development and SEO" in seller(Profile())
+    assert len(seller(Profile(services="x " * 1000))) < 700
+
+
+def test_every_prompt_fills_seller():
+    me = seller(Profile(business_name="Acme Labs", services="QA & Testing"))
+    for path in PROMPTS_DIR.glob("*.md"):
+        text = prompt(path.stem, seller=me, platform="Instagram")
+        assert "$seller" not in text and "freelance SEO" not in text, path.name

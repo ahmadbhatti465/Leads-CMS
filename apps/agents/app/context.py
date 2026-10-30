@@ -21,7 +21,7 @@ def lead_block(lead: LeadInput) -> str:
         _line("Website", lead.website),
         _line("Niche", lead.niche),
         _line("Location", ", ".join(x for x in [lead.city, lead.country] if x)),
-        _line("Problem noted by freelancer", lead.problem_found),
+        _line("Problem I noted", lead.problem_found),
         _line("Notes", (lead.notes or "")[:600]),
         _line("Social profiles", ", ".join(lead.socials.keys())),
     ]
@@ -30,7 +30,7 @@ def lead_block(lead: LeadInput) -> str:
 
 def profile_block(p: Profile) -> str:
     lines = [
-        _line("Freelancer name", p.my_name),
+        _line("My name", p.my_name),
         _line("Business", p.business_name),
         _line("Services", p.services),
         _line("Past results (only use these, never invent)", p.past_results),
@@ -38,6 +38,15 @@ def profile_block(p: Profile) -> str:
         _line("Booking link", p.booking_link),
     ]
     return "\n".join(x for x in lines if x) or "(no profile details provided)"
+
+
+def seller(p: Profile) -> str:
+    """Who the prompts write for, built from the user's profile so the AI pitches *their* services."""
+    who = f"{p.business_name}, a digital services company" if p.business_name else "an independent digital services provider"
+    services = " ".join((p.services or "").split())
+    if len(services) > 600:
+        services = services[:600].rsplit(" ", 1)[0] + "…"
+    return f"{who} (services offered: {services})" if services else f"{who} (web development and SEO)"
 
 
 def research_block(r: ResearchResult | None) -> str | None:
@@ -92,6 +101,6 @@ def build_context(
         ("LEAD", lead_block(lead)),
         ("ABOUT THEIR BUSINESS", research_block(research)),
         ("PROBLEMS FOUND ON THEIR WEBSITE", audit_block(audit)),
-        ("ME (THE FREELANCER)", profile_block(profile)),
+        ("ME (THE SENDER)", profile_block(profile)),
     ]
     return "\n\n".join(f"## {title}\n{body}" for title, body in sections if body)

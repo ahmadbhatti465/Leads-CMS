@@ -10,7 +10,7 @@ from typing import Any
 from . import embeddings
 from .audit import run_audit
 from .audit.rules import rule_problems, scores_digest, severity
-from .context import build_context, history_block, lead_block, profile_block, research_block
+from .context import build_context, history_block, lead_block, profile_block, research_block, seller
 from .llm import AgentError, AgentFailed, LLMRunner
 from .prompts import prompt, style
 from .research import collect_site_text
@@ -54,7 +54,7 @@ async def research_agent(req: ResearchRequest, providers: list[ProviderConfig], 
     result, usage = await runner.structured(
         agent="research",
         schema=ResearchResult,
-        system=prompt("research"),
+        system=prompt("research", seller=seller(req.profile)),
         user=f"{lead_block(req.lead)}\n\nPage title: {title}\nURL: {final_url}\n\nWEBSITE TEXT:\n{text}",
         providers=providers,
         temperature=0.2,
@@ -106,7 +106,7 @@ async def audit_agent(req: AuditRequest, providers: list[ProviderConfig], runner
         user = (f"## ABOUT THE BUSINESS\n{context}\n\n" if context else "") + f"## AUDIT FINDINGS\n{_findings_for_llm(raw, problems)}"
         try:
             insights, usage = await runner.structured(
-                agent="audit", schema=AuditInsights, system=prompt("audit"), user=user, providers=providers, temperature=0.2
+                agent="audit", schema=AuditInsights, system=prompt("audit", seller=seller(req.profile)), user=user, providers=providers, temperature=0.2
             )
             problems, summary, hook = insights.problems or problems, insights.summary, insights.hook
         except AgentFailed as exc:
@@ -154,16 +154,17 @@ def _render_call(s: CallScript) -> str:
 
 async def _one_script(kind: str, req: ScriptsRequest, providers: list[ProviderConfig], runner: LLMRunner, context: str):
     rules = style(req.tone, req.language)
-    extra = f"\n\nExtra instructions from the freelancer: {req.instructions}" if req.instructions else ""
+    me = seller(req.profile)
+    extra = f"\n\nExtra instructions from the sender: {req.instructions}" if req.instructions else ""
     user = f"{context}{extra}"
     if kind == "loom":
-        s, u = await runner.structured(agent="script_writer", schema=LoomScript, system=f"{prompt('script_loom')}\n\n{rules}", user=user, providers=providers)
+        s, u = await runner.structured(agent="script_writer", schema=LoomScript, system=f"{prompt('script_loom', seller=me)}\n\n{rules}", user=user, providers=providers)
         return [ScriptOut(kind="LOOM", title=s.title, body=_render_loom(s), data=s.model_dump())], u
     if kind == "call":
-        s, u = await runner.structured(agent="script_writer", schema=CallScript, system=f"{prompt('script_call')}\n\n{rules}", user=user, providers=providers)
+        s, u = await runner.structured(agent="script_writer", schema=CallScript, system=f"{prompt('script_call', seller=me)}\n\n{rules}", user=user, providers=providers)
         return [ScriptOut(kind="CALL", title="Cold call script", body=_render_call(s), data=s.model_dump())], u
     if kind == "email_sequence":
-        s, u = await runner.structured(agent="script_writer", schema=EmailSequence, system=f"{prompt('script_email')}\n\n{rules}", user=user, providers=providers)
+        s, u = await runner.structured(agent="script_writer", schema=EmailSequence, system=f"{prompt('script_email', seller=me)}\n\n{rules}", user=user, providers=providers)
         out = [ScriptOut(kind="COLD_EMAIL", title="Cold email", subjects=s.cold.subjects, body=s.cold.body, sequence=0)]
         out += [
             ScriptOut(
@@ -181,7 +182,7 @@ async def _one_script(kind: str, req: ScriptsRequest, providers: list[ProviderCo
     s, u = await runner.structured(
         agent="script_writer",
         schema=DmScript,
-        system=f"{prompt('script_dm', platform=platform.capitalize())}\n\n{rules}",
+        system=f"{prompt('script_dm', platform=platform.capitalize(), seller=me)}\n\n{rules}",
         user=user,
         providers=providers,
         temperature=0.6,
@@ -245,7 +246,7 @@ async def followup_agent(req: FollowupRequest, providers: list[ProviderConfig], 
     draft, usage = await runner.structured(
         agent="followup",
         schema=FollowupDraft,
-        system=f"{prompt('followup')}\n\n{style(req.tone, req.language)}",
+        system=f"{prompt('followup', seller=seller(req.profile))}\n\n{style(req.tone, req.language)}",
         user=user,
         providers=providers,
     )
@@ -270,7 +271,7 @@ async def classify_agent(req: ClassifyRequest, providers: list[ProviderConfig], 
     result, usage = await runner.structured(
         agent="reply_classifier",
         schema=ReplyClassification,
-        system=f"{prompt('classify')}\n\n{style('friendly', req.language)}",
+        system=f"{prompt('classify', seller=seller(req.profile))}\n\n{style('friendly', req.language)}",
         user=user,
         providers=providers,
         temperature=0.1,

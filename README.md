@@ -130,7 +130,7 @@ Update later with `git pull && docker compose -f docker-compose.yml -f docker-co
 
 ## First-time setup inside the app
 
-1. **Settings → Profile** — your name, services, past results, booking link (Cal.com / Calendly free link).
+1. **Settings → Profile** — your name, business name, services (every AI prompt is built from these, so list what you actually sell), past results, booking link (Cal.com / Calendly free link).
    The AI uses this to personalize everything.
 2. **Settings → AI providers** — paste at least one key (OpenAI, Gemini or Claude) and click **Test
    connection**; it lists the model names your key can use. Optionally route agents to different models

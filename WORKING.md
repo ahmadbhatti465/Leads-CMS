@@ -291,7 +291,12 @@ automatic fallback. Keys whose last test failed are tried last.
 | **Reply classifier** | pasted reply + history | Classifies the reply and drafts an answer | label, confidence, summary, remind-in-days, suggested subject/response |
 
 Prompts are plain Markdown files in `apps/agents/prompts/` — edit them and restart the service.
-Tone (friendly / professional / direct) and language (English / Urdu / Roman Urdu) are appended
+Every prompt starts from `$seller`, filled by `seller()` in `app/context.py` from **Settings →
+Profile** (business name + services, e.g. "Acme Labs, a digital services company (services
+offered: Web Development, Mobile Apps, …)"). So research, audits, scripts, follow-ups and reply
+answers speak for *your* business, and outreach pitches the one offered service that best fixes
+the lead's biggest problem instead of listing everything. With no services filled in it falls
+back to web development and SEO. Tone (friendly / professional / direct) and language (English / Urdu / Roman Urdu) are appended
 as rules.
 
 ### 6.5 Keeping AI costs low
