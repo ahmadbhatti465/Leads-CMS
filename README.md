@@ -148,6 +148,10 @@ Update later with `git pull && docker compose -f docker-compose.yml -f docker-co
 
 ## Daily workflow
 
+New leads with a website are audited automatically by the worker: a free quick check within a few
+minutes, and a full audit for the ones that score high enough, with a **Hot lead** notification
+(Settings → Outreach). Sort the leads table by score and work from the top.
+
 Open **Today** → each due task opens a composer with the draft ready → **Open in Gmail** (or copy) → send
 it yourself → **Mark as sent**. The next step is scheduled automatically. When someone replies, paste it
 via **Paste reply** on their page: the sequence pauses immediately, and (with an AI key) the reply is

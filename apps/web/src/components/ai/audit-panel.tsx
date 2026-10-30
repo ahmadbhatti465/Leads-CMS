@@ -24,6 +24,7 @@ export type AuditView = {
   id: string;
   url: string;
   status: "PENDING" | "RUNNING" | "DONE" | "FAILED";
+  depth: string; // "quick" = background triage (no Lighthouse, no AI)
   createdAt: string;
   createdLabel: string;
   problems: { title: string; detail: string; impact: "high" | "medium" | "low"; category: string; fix: string }[];
@@ -290,7 +291,7 @@ export function AuditPanel({ leadId, hasWebsite, audit }: { leadId: string; hasW
         <Switch checked={lighthouse} onCheckedChange={setLighthouse} aria-label="Include Lighthouse" /> Lighthouse speed test (~1 min)
       </label>
       <Button size="sm" disabled={task.running || !hasWebsite} onClick={() => run(!!audit)}>
-        {audit ? <RefreshCw /> : <Gauge />} {audit ? "Re-run audit" : "Audit website"} <AiBadge className="bg-primary-foreground/20 text-primary-foreground" />
+        {audit ? <RefreshCw /> : <Gauge />} {!audit ? "Audit website" : audit.depth === "quick" ? "Run full audit" : "Re-run audit"} <AiBadge className="bg-primary-foreground/20 text-primary-foreground" />
       </Button>
     </div>
   );
@@ -324,6 +325,7 @@ export function AuditPanel({ leadId, hasWebsite, audit }: { leadId: string; hasW
           <CardTitle>Website audit</CardTitle>
           <CardDescription>
             {audit.url} · {audit.createdLabel}
+            {audit.depth === "quick" && <> · quick check (no speed test or AI)</>}
             {audit.severity != null && <> · opportunity score {audit.severity}/100</>}
           </CardDescription>
           {audit.status === "DONE" && (

@@ -23,6 +23,8 @@ import { daysFromNow, formatDate, relativeTime, toDateInput } from "@/lib/time";
 import { offeredNeeds, type Fit, type ServiceNeed } from "@/lib/services";
 import { latestPerPlatform, siteSocialIssues, type SocialIssue, type SocialMetrics, type SocialPlatformKey } from "@/lib/social";
 
+const LEAD_TABS = ["overview", "timeline", "scripts", "audit", "social", "tasks"];
+
 export async function generateMetadata({ params }: PageProps<"/leads/[id]">): Promise<Metadata> {
   const { id } = await params;
   const lead = await prisma.lead.findUnique({ where: { id }, select: { name: true } });
@@ -42,8 +44,10 @@ function Empty({ children }: { children: React.ReactNode }) {
   return <p className="rounded-lg border border-dashed p-8 text-center text-sm text-muted-foreground">{children}</p>;
 }
 
-export default async function LeadPage({ params }: PageProps<"/leads/[id]">) {
+export default async function LeadPage({ params, searchParams }: PageProps<"/leads/[id]">) {
   const { id } = await params;
+  const tabParam = (await searchParams).tab;
+  const tab = typeof tabParam === "string" && LEAD_TABS.includes(tabParam) ? tabParam : "overview";
   const userId = await requireUserId();
   const settings = await getSettings(userId);
   const tz = settings.timezone;
@@ -99,6 +103,7 @@ export default async function LeadPage({ params }: PageProps<"/leads/[id]">) {
         id: a.id,
         url: a.url,
         status: a.status,
+        depth: a.depth,
         createdAt: a.createdAt.toISOString(),
         createdLabel: formatDate(a.createdAt, tz, true),
         problems: (a.problems ?? []) as AuditView["problems"],
@@ -183,7 +188,7 @@ export default async function LeadPage({ params }: PageProps<"/leads/[id]">) {
 
       <div className="grid gap-6 lg:grid-cols-[minmax(0,1fr)_20rem]">
         {/* Main tabs */}
-        <Tabs defaultValue="overview" className="min-w-0">
+        <Tabs defaultValue={tab} className="min-w-0">
           <TabsList>
             <TabsTrigger value="overview">Overview</TabsTrigger>
             <TabsTrigger value="timeline">Timeline ({timeline.length})</TabsTrigger>

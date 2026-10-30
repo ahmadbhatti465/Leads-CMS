@@ -405,6 +405,28 @@ logs into or scrapes Instagram, Facebook, LinkedIn, TikTok or X.
   out of LangGraph's Postgres checkpoints (`UNCHECKPOINTED` in `app/main.py`). The data export omits
   the encrypted key.
 
+### 6.9 Fast triage (automatic audits)
+
+Auditing every lead fully is slow (Lighthouse takes about a minute) and can cost AI credit, so the
+worker sorts leads in two passes (`src/lib/triage.ts`, pure rules in `triage-rules.ts`):
+
+1. **Quick audit:** `triage-tick` runs every 2 minutes. It picks up to 20 leads with a website:
+   first those queued with **Leads → select → Quick audit** (`Lead.triageRequestedAt`), then
+   never-audited leads of users with **Settings → Outreach → Auto-audit new leads** on (default),
+   newest first. Each gets the audit with `quick: true`: homepage checks, signals, careers page,
+   10 links. No Lighthouse and no AI, so it's free and takes 1–5 s. They run 4 at a time. The rows
+   are saved as `Audit.depth = "quick"`, and needs, fit and score are computed as usual. A failed or
+   bot-blocked site is recorded and not retried automatically. A tick never overlaps the previous
+   one. The database is the queue, so the web app never talks to Redis.
+2. **Full audit:** leads whose new score reaches **Full audit when the score reaches** (default 45;
+   0 = off) and that have no full audit yet go to the `leadflow-audit` queue. It runs one at a
+   time, with Lighthouse, and uses AI only if **Let automatic full audits use AI** is on (off by
+   default). If the lead still scores above the threshold afterwards, you get a **Hot lead**
+   notification linking to its Audit tab (`/leads/{id}?tab=audit`).
+
+Audit caching respects depth: a recent *quick* audit never stands in when you ask for a full one.
+On the Audit tab a quick result is labelled, and the button reads **Run full audit**.
+
 ## 7. Scripts and templates
 
 **Scripts tab** (`src/components/ai/scripts-panel.tsx`):
@@ -468,6 +490,8 @@ All in `src/lib/sequences/schedule.ts` (pure, unit-tested), using **your timezon
 | `ai-draft` | on demand | calls the follow-up agent with the lead's history and stores the draft on the task (retries twice), then notifies "Draft ready". |
 | `minute-tick` | every minute | wakes snoozed tasks, sends **meeting reminders** (30 min before), sends **"follow-ups due"** alerts once per task, and sends the **morning digest** at your chosen time. |
 | `rescore` | every 6 h (and at startup) | recalculates every lead's score. |
+| `triage-tick` | every 2 min | fast triage (§6.9): quick-audits up to 20 new or requested leads, rescores them, queues `deep-audit` for strong ones. |
+| `deep-audit` | on demand, separate `leadflow-audit` queue, one at a time | full audit (Lighthouse; AI only if allowed), then a *Hot lead* notification if the score holds. |
 | `backup` | 03:00 daily (your TZ) | `pg_dump` → gzip → `BACKUP_DIR`, keeping the newest `BACKUP_KEEP` (14). |
 
 While a task is waiting for you, the enrollment's `nextRunAt` is cleared, so the same step is

@@ -13,6 +13,9 @@ export default async function OutreachSettingsPage() {
         optOutFooterEnabled: s.optOutFooterEnabled,
         optOutFooterText: s.optOutFooterText,
         defaultCountry: s.defaultCountry,
+        autoTriage: s.autoTriage,
+        deepAuditMinScore: s.deepAuditMinScore,
+        deepAuditAi: s.deepAuditAi,
       }}
     />
   );

@@ -10,7 +10,7 @@ import {
   type ColumnDef,
   type RowSelectionState,
 } from "@tanstack/react-table";
-import { ArrowDown, ArrowUp, ArrowUpDown, ChevronLeft, ChevronRight, Download, Loader2, Search, Tag, Trash2, X } from "lucide-react";
+import { ArrowDown, ArrowUp, ArrowUpDown, ChevronLeft, ChevronRight, Download, Gauge, Loader2, Search, Tag, Trash2, X } from "lucide-react";
 import { toast } from "sonner";
 import { StageBadge, ScoreBadge, TagPill } from "@/components/leads/badges";
 import { AddToSequence } from "@/components/outreach/add-to-sequence";
@@ -30,7 +30,7 @@ import { downloadText } from "@/lib/download";
 import { serviceLabel } from "@/lib/services";
 import { formatDate, relativeTime } from "@/lib/time";
 import { cn } from "@/lib/utils";
-import { bulkSetStage, bulkTag, deleteLeads } from "./actions";
+import { bulkSetStage, bulkTag, deleteLeads, requestTriage } from "./actions";
 
 export type LeadRow = {
   id: string;
@@ -409,6 +409,9 @@ export function LeadsTable({
             </DropdownMenuContent>
           </DropdownMenu>
           <AddToSequence leadIds={selectedIds} sequences={sequences} onDone={() => setSelection({})} />
+          <Button size="sm" variant="outline" onClick={() => runBulk(() => requestTriage(selectedIds))} disabled={busy} title="Free website check by the background worker">
+            <Gauge /> Quick audit
+          </Button>
           <Button size="sm" variant="outline" onClick={exportSelected} disabled={busy}>
             <Download /> Export
           </Button>

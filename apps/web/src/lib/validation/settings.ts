@@ -22,6 +22,9 @@ export const outreachSchema = z.object({
   optOutFooterEnabled: z.boolean(),
   optOutFooterText: z.string().trim().max(300),
   defaultCountry: z.string().trim().length(2, "Use a 2-letter country code like PK").toUpperCase(),
+  autoTriage: z.boolean(),
+  deepAuditMinScore: z.coerce.number().int().min(0).max(100),
+  deepAuditAi: z.boolean(),
 });
 export type OutreachInput = z.infer<typeof outreachSchema>;
 

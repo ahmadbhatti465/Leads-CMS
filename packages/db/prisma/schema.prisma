@@ -184,6 +184,9 @@ model Settings {
   defaultCountry      String   @default("PK")
   preferredNiches     String[] @default([])
   offeredServices     String[] @default([]) // service keys we sell (web, mobile, ai…); empty = all
+  autoTriage          Boolean  @default(true) // worker quick-audits new leads with a website (free)
+  deepAuditMinScore   Int      @default(45) // full audit (Lighthouse) once the score reaches this; 0 = off
+  deepAuditAi         Boolean  @default(false) // let automatic full audits use AI (costs credit)
 
   // Time
   timezone      String @default("Asia/Karachi")
@@ -259,37 +262,38 @@ model PipelineStage {
 }
 
 model Lead {
-  id              String         @id @default(cuid())
-  userId          String
-  user            User           @relation(fields: [userId], references: [id], onDelete: Cascade)
-  name            String
-  firstName       String?
-  company         String?
-  email           String?
-  phone           String?
-  website         String?
-  websiteDomain   String?
-  country         String?
-  city            String?
-  niche           String?
-  source          String?
-  notes           String?
-  problemFound    String?
-  research        Json? // cached website research (AI)
-  needs           String[]       @default([]) // services the latest audit says they need (high/medium)
-  researchedAt    DateTime?
-  score           Int            @default(0)
-  scoreReason     String?
-  dealValue       Decimal?       @db.Decimal(12, 2)
-  stageId         String?
-  stage           PipelineStage? @relation(fields: [stageId], references: [id], onDelete: SetNull)
-  stageOrder      Float          @default(0) // position within a Kanban column
-  nextFollowUpAt  DateTime?
-  lastContactedAt DateTime?
-  customValues    Json           @default("{}")
-  deletedAt       DateTime?
-  createdAt       DateTime       @default(now())
-  updatedAt       DateTime       @updatedAt
+  id                String         @id @default(cuid())
+  userId            String
+  user              User           @relation(fields: [userId], references: [id], onDelete: Cascade)
+  name              String
+  firstName         String?
+  company           String?
+  email             String?
+  phone             String?
+  website           String?
+  websiteDomain     String?
+  country           String?
+  city              String?
+  niche             String?
+  source            String?
+  notes             String?
+  problemFound      String?
+  research          Json? // cached website research (AI)
+  needs             String[]       @default([]) // services the latest audit says they need (high/medium)
+  triageRequestedAt DateTime? // queued for a quick audit by the worker
+  researchedAt      DateTime?
+  score             Int            @default(0)
+  scoreReason       String?
+  dealValue         Decimal?       @db.Decimal(12, 2)
+  stageId           String?
+  stage             PipelineStage? @relation(fields: [stageId], references: [id], onDelete: SetNull)
+  stageOrder        Float          @default(0) // position within a Kanban column
+  nextFollowUpAt    DateTime?
+  lastContactedAt   DateTime?
+  customValues      Json           @default("{}")
+  deletedAt         DateTime?
+  createdAt         DateTime       @default(now())
+  updatedAt         DateTime       @updatedAt
 
   socials      LeadSocial[]
   tags         LeadTag[]
@@ -543,6 +547,7 @@ model Audit {
   summary           String?
   hook              String?
   severity          Int? // 0–100, higher = more problems
+  depth             String    @default("full") // quick = worker triage (no Lighthouse, no AI)
   needs             Json? // [{ service, level, reasons[] }] — every service, filtered by Settings.offeredServices at use
   fit               Json? // { budget, intent, signals[] }
   error             String?

@@ -44,7 +44,8 @@ except the AI model APIs (user's own OpenAI / Gemini / Anthropic keys).
   the internal network only (agents does not store keys).
 - **Worker:** same codebase as web (`apps/web/worker/*.ts`), started as a second container with
   `npm run worker`. Repeatable BullMQ jobs: `sequence-tick` (every 5 min), `reminders` (every minute),
-  `daily-digest` (per user, cron in the user's timezone), `backup` (daily).
+  `daily-digest` (per user, cron in the user's timezone), `backup` (daily), `triage-tick` (every 2 min;
+  quick audits, with full `deep-audit` jobs on a separate `leadflow-audit` queue, concurrency 1).
 - **Secrets:** AI keys + Telegram token encrypted with AES-256-GCM (`ENCRYPTION_KEY`, 32 bytes,
   base64). Browser only ever sees masked values (`sk-...abcd`).
 - **AI cost control:** Redis/DB cache keyed by (agent, lead, input hash); results persisted
@@ -81,10 +82,10 @@ so team members can be added later.
 | Model | Key fields |
 |---|---|
 | User | email (unique), passwordHash, name, role |
-| Settings | userId (1:1), profile (myName, signature, services, offeredServices[], portfolioLinks, pastResults), bookingLink, youtubeApiKeyEnc/Last4, dailyEmailLimit, timezone (Asia/Karachi), workingHours, defaultCountry (PK), defaultProvider/model, agentOverrides (json), monthlyBudgetUsd, optOutFooterEnabled/Text, preferredNiches[], telegramChatId, telegramTokenEnc, digestTime, digestLastSentOn, quietHours, integrationTokenHash/Last4/UsedAt (n8n API token, SHA-256 only), webhookUrl, webhookSecretEnc, webhookEvents[] |
+| Settings | userId (1:1), profile (myName, signature, services, offeredServices[], portfolioLinks, pastResults), bookingLink, youtubeApiKeyEnc/Last4, dailyEmailLimit, timezone (Asia/Karachi), workingHours, defaultCountry (PK), defaultProvider/model, agentOverrides (json), monthlyBudgetUsd, optOutFooterEnabled/Text, preferredNiches[], autoTriage, deepAuditMinScore, deepAuditAi, telegramChatId, telegramTokenEnc, digestTime, digestLastSentOn, quietHours, integrationTokenHash/Last4/UsedAt (n8n API token, SHA-256 only), webhookUrl, webhookSecretEnc, webhookEvents[] |
 | ApiKey | userId, provider (OPENAI/GEMINI/ANTHROPIC, unique per user), ciphertext, iv, tag, last4, lastTestedAt, lastTestOk |
 | PipelineStage | userId, name, key, order, color, isWon, isLost |
-| Lead | userId, name, firstName, company, email, phone, website, websiteDomain, country, city, niche, source, notes, problemFound, needs[] (service keys), score, scoreReason, dealValue, stageId, nextFollowUpAt, lastContactedAt, customValues (json), deletedAt (soft delete) — indexes on (userId, stageId), email, phone, websiteDomain, nextFollowUpAt, score |
+| Lead | userId, name, firstName, company, email, phone, website, websiteDomain, country, city, niche, source, notes, problemFound, needs[] (service keys), triageRequestedAt, score, scoreReason, dealValue, stageId, nextFollowUpAt, lastContactedAt, customValues (json), deletedAt (soft delete) — indexes on (userId, stageId), email, phone, websiteDomain, nextFollowUpAt, score |
 | LeadSocial | leadId, platform (INSTAGRAM/FACEBOOK/LINKEDIN/X/TIKTOK/YOUTUBE/OTHER), url, resolves (bool?), checkedAt |
 | CustomField | userId, key, label, type (TEXT/NUMBER/DATE/URL/SELECT), options |
 | Tag / LeadTag | userId, name, color / leadId+tagId (PK) |
@@ -95,7 +96,7 @@ so team members can be added later.
 | SequenceEnrollment | leadId, sequenceId, status (ACTIVE/PAUSED/COMPLETED/STOPPED), currentStep, nextRunAt, pausedReason |
 | Task | userId, leadId, enrollmentId, stepId, type (EMAIL/CALL/LOOM/DM/FOLLOWUP/REMINDER/MEETING), title, dueAt, status (OPEN/DONE/SKIPPED/SNOOZED), draft (json), variant |
 | SocialAudit | leadId, platform, url, source (youtube_api/youtube_rss/assisted/manual), metrics (json), issues (json), score (health 0–100), summary, hook |
-| Audit | leadId, url, status, raw (json, incl. signals + hiring), lighthouseMobile/Desktop (json), problems (json ranked), hook, summary, severity score, needs (json), fit (json) |
+| Audit | leadId, url, status, raw (json, incl. signals + hiring), lighthouseMobile/Desktop (json), problems (json ranked), hook, summary, severity score, depth (quick/full), needs (json), fit (json) |
 | Notification / NotificationPreference | userId, type, title, body, link, readAt / type, inApp, push, telegram |
 | PushSubscription | userId, endpoint, p256dh, auth |
 | DoNotContact | userId, value (email/domain/phone), kind, reason |
@@ -206,7 +207,10 @@ services and can pay. Done in this order:
       LinkedIn/TikTok/X (pasted text or screenshot → `social` agent with image input) or typed numbers
       (free); rule-based issues + health score + hook; `SocialAudit` table; weak profiles → marketing need
       in score; social findings fed to scripts and follow-ups; key/screenshots never checkpointed
-- [ ] Fast triage: quick HTML-only pass on every lead, Lighthouse + AI only above a threshold, batched in the worker
+- [x] Fast triage (`lib/triage.ts`): worker `triage-tick` every 2 min quick-audits new/requested leads (no
+      Lighthouse/AI, 4 parallel, DB as queue), rescores, sends strong ones (≥ Settings.deepAuditMinScore)
+      to a `leadflow-audit` queue (concurrency 1, AI only if allowed) + Hot lead notification; bulk
+      "Quick audit"; Audit.depth; settings in Outreach; lead page `?tab=`
 - [ ] Agency lead sources (official/free): HN "Who is hiring", remote-job RSS, Product Hunt API, company registries
 
 ---
@@ -214,17 +218,20 @@ services and can pay. Done in this order:
 ## Current status (2026-10-30)
 
 Phases 1–6 are done. Phase 7 is in progress: prompts follow the profile, service-need detection,
-the new score and the social media audit are done (branch `phase-7-agency-fit`). Checks:
-`npm run typecheck`, `npm run lint`, 73 Vitest tests, 35 pytest tests, ruff, production build — all
-green. Signals and the YouTube feed were also checked against live sites.
+the new score, the social media audit and fast triage are done (branch `phase-7-agency-fit`).
+Checks: `npm run typecheck`, `npm run lint`, 77 Vitest tests, 35 pytest tests, ruff, production
+build — all green. Signals, the YouTube feed and quick-audit timing (0.6–4.5 s) were checked
+against live sites; the worker's import chain was checked to load under its real runtime flags.
 **Actions for the user:**
-- Run migrations `20261030120000_service_needs` and `20261030150000_social_audits`: start Docker
-  Desktop, `npm run services:up`, then `cd packages/db && npx prisma migrate deploy`. Both were
-  written by hand because Docker was off.
+- Run migrations `20261030120000_service_needs`, `20261030150000_social_audits` and
+  `20261030170000_triage`: start Docker Desktop, `npm run services:up`, then
+  `cd packages/db && npx prisma migrate deploy`. All three were written by hand because Docker was off.
+- Restart the worker (`npm run worker`): it now quick-audits every un-audited lead with a website
+  (turn off in Settings → Outreach).
 - Optional: add a YouTube Data API key in Settings → Integrations.
 - Fill in Settings → Profile → business name, description, and tick **Services you sell**.
 - Re-run audits (Force) on existing leads to get needs/fit; until then their score uses severity.
-Next: fast triage, then agency lead sources.
+Next: agency lead sources (n8n workflows).
 
 **Open items**
 - [ ] AI keys: a Gemini key is saved and set as default, but Google answers "free tier is not

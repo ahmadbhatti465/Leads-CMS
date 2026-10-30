@@ -14,6 +14,7 @@ export const NOTIFICATION_TYPES = {
   meeting: { label: "Meeting reminder", push: true, telegram: true },
   digest: { label: "Morning digest", push: false, telegram: true },
   budget: { label: "AI budget warning", push: true, telegram: true },
+  hot_lead: { label: "Hot lead found (automatic audit)", push: true, telegram: false },
   system: { label: "System", push: false, telegram: false },
 } as const;
 export type NotificationType = keyof typeof NOTIFICATION_TYPES;

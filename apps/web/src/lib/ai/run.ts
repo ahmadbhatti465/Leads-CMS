@@ -2,7 +2,7 @@ import "server-only";
 import { createHash } from "node:crypto";
 import { z } from "zod";
 import { prisma, type Prisma, type ScriptKind } from "@leadflow/db";
-import { getSettings } from "@/lib/session";
+import { loadSettings } from "@/lib/settings";
 import { AgentsError, auditDigest, leadPayload, profilePayload, streamAgent, type AgentResponse, type AgentTask } from "./agents-client";
 import { resolveProviders } from "./providers";
 import { budgetWarning, logUsage } from "./usage";
@@ -33,6 +33,10 @@ export const runSchema = z.object({
   language: z.enum(["en", "ur", "roman_ur"]).default("en"),
   instructions: z.string().max(1000).optional(),
   runLighthouse: z.boolean().default(true),
+  /** Worker triage: homepage checks only — no Lighthouse, no AI, 10 links. */
+  quick: z.boolean().default(false),
+  /** false = never call an LLM (automatic full audits without the user's OK to spend). */
+  ai: z.boolean().default(true),
   social: socialRunSchema.optional(),
 });
 export type RunInput = z.infer<typeof runSchema>;
@@ -70,9 +74,10 @@ async function aiNote(leadId: string, outcome: string, meta: Prisma.InputJsonVal
 }
 
 /** Runs an agent for one lead, streaming progress through `send`, and persists the result. */
-export async function runLeadTask(userId: string, task: "research" | "audit" | "social" | "scripts", input: RunInput, send: Send) {
+export async function runLeadTask(userId: string, task: "research" | "audit" | "social" | "scripts", rawInput: z.input<typeof runSchema>, send: Send) {
+  const input = runSchema.parse(rawInput); // fills defaults for callers like the worker and n8n routes
   const lead = await loadLead(userId, input.leadId);
-  const settings = await getSettings(userId);
+  const settings = await loadSettings(userId);
   const warning = await budgetWarning(userId);
   if (warning) send("progress", { message: warning, warning: true });
   if (task === "social") return runSocial(userId, lead, settings, input, send);
@@ -84,7 +89,8 @@ export async function runLeadTask(userId: string, task: "research" | "audit" | "
     }
     if (task === "audit") {
       const recent = await prisma.audit.findFirst({
-        where: { leadId: lead.id, status: "DONE", createdAt: { gte: new Date(Date.now() - AUDIT_TTL) } },
+        // A quick triage result never stands in for a requested full audit.
+        where: { leadId: lead.id, status: "DONE", createdAt: { gte: new Date(Date.now() - AUDIT_TTL) }, ...(input.quick ? {} : { depth: "full" }) },
         orderBy: { createdAt: "desc" },
         select: { id: true },
       });
@@ -93,7 +99,7 @@ export async function runLeadTask(userId: string, task: "research" | "audit" | "
   }
 
   const agent = task === "scripts" ? "script_writer" : task;
-  const providers = await resolveProviders(userId, agent);
+  const providers = input.ai && !input.quick ? await resolveProviders(userId, agent) : [];
   const base = { lead: leadPayload(lead), profile: profilePayload(settings), providers };
   const research = lead.research ?? null;
 
@@ -105,8 +111,10 @@ export async function runLeadTask(userId: string, task: "research" | "audit" | "
     body = base;
   } else if (task === "audit") {
     if (!lead.website) throw new AgentsError("This lead has no website to audit.", 400);
-    auditId = (await prisma.audit.create({ data: { leadId: lead.id, url: lead.website, status: "RUNNING" } })).id;
-    body = { ...base, url: lead.website, run_lighthouse: input.runLighthouse, research };
+    auditId = (await prisma.audit.create({ data: { leadId: lead.id, url: lead.website, status: "RUNNING", depth: input.quick ? "quick" : "full" } })).id;
+    body = input.quick
+      ? { ...base, url: lead.website, run_lighthouse: false, max_links: 10, research }
+      : { ...base, url: lead.website, run_lighthouse: input.runLighthouse, research };
   } else {
     if (!input.kinds.length) throw new AgentsError("Pick at least one script type.", 400);
     const latestAudit = await prisma.audit.findFirst({ where: { leadId: lead.id, status: "DONE" }, orderBy: { createdAt: "desc" } });
@@ -193,7 +201,7 @@ export async function runLeadTask(userId: string, task: "research" | "audit" | "
       });
     }
     rescoreSoon([lead.id]);
-    await aiNote(lead.id, `Website audited — ${problems.length} problem${problems.length === 1 ? "" : "s"} found`, { auditId });
+    await aiNote(lead.id, `${input.quick ? "Quick website check" : "Website audited"} —${problems.length} problem${problems.length === 1 ? "" : "s"} found`, { auditId });
     return send("done", { cached: false, auditId, warnings: response.warnings });
   }
 
@@ -246,7 +254,7 @@ export async function socialContext(leadId: string, auditRaw: Prisma.JsonValue |
 type LoadedLead = Awaited<ReturnType<typeof loadLead>>;
 
 /** Audits one social profile: YouTube data, or what the user pasted/typed (never scraped). */
-async function runSocial(userId: string, lead: LoadedLead, settings: Awaited<ReturnType<typeof getSettings>>, input: RunInput, send: Send) {
+async function runSocial(userId: string, lead: LoadedLead, settings: Awaited<ReturnType<typeof loadSettings>>, input: RunInput, send: Send) {
   const s = input.social;
   if (!s) throw new AgentsError("Pick a platform and add what you saw on the profile.", 400);
   const url = s.url ?? lead.socials.find((x) => x.platform === s.platform)?.url ?? null;

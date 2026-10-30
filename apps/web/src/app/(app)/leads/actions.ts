@@ -79,6 +79,23 @@ export async function deleteLeads(leadIds: string[]): Promise<ActionResult> {
   return { ok: true, message: `Deleted ${count} lead${count === 1 ? "" : "s"}` };
 }
 
+/** Queues a quick website audit for the worker's next triage pass (about every 2 minutes). */
+export async function requestTriage(leadIds: string[]): Promise<ActionResult> {
+  const userId = await requireUserId();
+  const parsed = ids.safeParse(leadIds);
+  if (!parsed.success) return fail("Nothing selected");
+  const { count } = await prisma.lead.updateMany({
+    where: { id: { in: parsed.data }, userId, deletedAt: null, website: { not: null } },
+    data: { triageRequestedAt: new Date() },
+  });
+  if (!count) return fail("None of the selected leads has a website");
+  const skipped = parsed.data.length - count;
+  return {
+    ok: true,
+    message: `Queued ${count} quick audit${count === 1 ? "" : "s"} — results in a few minutes (the worker must be running)${skipped ? `; ${skipped} without a website skipped` : ""}`,
+  };
+}
+
 export async function restoreLead(leadId: string): Promise<ActionResult> {
   const userId = await requireUserId();
   await prisma.lead.updateMany({ where: { id: leadId, userId }, data: { deletedAt: null } });
