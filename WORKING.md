@@ -416,8 +416,10 @@ worker sorts leads in two passes (`src/lib/triage.ts`, pure rules in `triage-rul
    newest first. Each gets the audit with `quick: true`: homepage checks, signals, careers page,
    10 links. No Lighthouse and no AI, so it's free and takes 1–5 s. They run 4 at a time. The rows
    are saved as `Audit.depth = "quick"`, and needs, fit and score are computed as usual. A failed or
-   bot-blocked site is recorded and not retried automatically. A tick never overlaps the previous
-   one. The database is the queue, so the web app never talks to Redis.
+   bot-blocked site is recorded and not retried automatically. The exception is the AI service being
+   down: a tick first checks its `/health` (`agentsOnline()`) and waits for the next tick if it's
+   offline, and leads that fail mid-pass because it went away are queued again. A tick never
+   overlaps the previous one. The database is the queue, so the web app never talks to Redis.
 2. **Full audit:** leads whose new score reaches **Full audit when the score reaches** (default 45;
    0 = off) and that have no full audit yet go to the `leadflow-audit` queue. It runs one at a
    time, with Lighthouse, and uses AI only if **Let automatic full audits use AI** is on (off by
@@ -750,12 +752,13 @@ classification and the worker's due-task check.
 
 | # | Trigger | What it does |
 |---|---|---|
-| 01 | Manual / Monday 09:00 | Nominatim finds the city centre → Overpass (OpenStreetMap) searches a category within a radius → leads with a website are sent to `POST /leads` (duplicates skipped, tag `osm`). Edit the "Search settings" node. |
+| 01 | Manual / Monday 09:00 | Nominatim finds the city centre → Overpass (OpenStreetMap) searches a category within a radius → leads with a website are sent to `POST /leads` (duplicates skipped, tag `osm`). Edit the "Search settings" node. With `ONLY_WITH_WEBSITE = false` it also adds businesses with only a phone, email or social page (a Facebook/Instagram URL in the website tag counts as social, not a website), each with a *"No website listed"* `intent` + `needs: ["web"]`; businesses with no way to reach them are skipped. |
 | 02 | Webhook `/webhook/leadflow` (`lead.created`) | Reads the lead's own homepage + /contact for a public email, saves it, runs the free audit. |
 | 03 | IMAP (read-only) | New inbox mail from known leads → `POST /replies` (needs your IMAP credential). |
 | 04 | Webhook `/webhook/booking` | Cal.com / Calendly booking → `POST /meetings`. |
 | 05 | Manual / monthly (2nd, 10:00) | HN search API → newest "Who is hiring?" thread → posts hiring for roles you offer → company website (not job boards) → `POST /leads` with `intent` + `needs` (tag `hn-hiring`). |
 | 06 | Manual / Monday 10:00 | HN search API → Show HN launches (last `DAYS`, ≥ `MIN_POINTS`) with their own domain → `POST /leads` with an `intent` signal (tag `show-hn`). |
+| 07 | Manual / Monday 10:30 | Downloads the open YC company directory (`yc-oss.github.io/api`, `hiring.json` or `all.json`) → active startups from batches that started in the last `MAX_AGE_MONTHS` (upcoming ones included), hiring, team ≤ `MAX_TEAM`, optional industry/region filters, own website → `POST /leads` with *"YC Fall 2026 startup, hiring now, team of 5"* as `intent` (tag `yc`). |
 
 **Config.** `.env`: `N8N_ENCRYPTION_KEY`, `LEADFLOW_API` (`http://host.docker.internal:3000/api/integrations`
 when LeadFlow runs with `npm run dev`, `http://web:3000/api/integrations` when it runs in Docker),

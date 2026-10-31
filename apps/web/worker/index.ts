@@ -30,7 +30,8 @@ async function handle(job: Job) {
     case "sequence-tick": {
       const taskIds = await sequenceTick();
       for (const taskId of taskIds) {
-        await queue.add("ai-draft", { taskId }, { jobId: `ai-draft:${taskId}`, attempts: 2, backoff: { type: "exponential", delay: 60_000 }, removeOnComplete: 500, removeOnFail: 500 });
+        // BullMQ rejects ":" in custom job ids.
+        await queue.add("ai-draft", { taskId }, { jobId: `ai-draft-${taskId}`, attempts: 2, backoff: { type: "exponential", delay: 60_000 }, removeOnComplete: 500, removeOnFail: 500 });
       }
       if (taskIds.length) log(`queued ${taskIds.length} AI draft(s)`);
       return { aiDrafts: taskIds.length };
@@ -50,7 +51,7 @@ async function handle(job: Job) {
       try {
         const { checked, failed, deep } = await triageTick();
         for (const d of deep) {
-          await auditQueue.add("deep-audit", d, { jobId: `deep-audit:${d.leadId}`, attempts: 1, removeOnComplete: 500, removeOnFail: 500 });
+          await auditQueue.add("deep-audit", d, { jobId: `deep-audit-${d.leadId}`, attempts: 1, removeOnComplete: 500, removeOnFail: 500 });
         }
         return { checked, failed, deepQueued: deep.length };
       } finally {

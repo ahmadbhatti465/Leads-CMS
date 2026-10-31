@@ -217,39 +217,48 @@ services and can pay. Done in this order:
       (tested on live data: 73 of 261 October posts matched). Skipped on purpose: We Work Remotely RSS
       (7 of 25 posts link a company site, mostly recruiters), Product Hunt (needs a token; website links
       are PH redirects that break duplicate detection), UK Companies House (no website/email/phone).
+- [x] More free lead sources (n8n): 07 YC startups from the open yc-oss directory (recent batches, hiring,
+      small teams, own website → `intent`; 246 matches on 31 Oct 2026 data); 01 OpenStreetMap now gives
+      no-website businesses (phone/email/social only) a "No website listed" `intent` + `web` need and skips
+      unreachable ones. Skipped on purpose: Remote OK / Arbeitnow / Jobicy job APIs (~25% have an
+      identifiable company site, mostly big firms or agencies: 7 usable leads from ~500 jobs), Remotive
+      (12 jobs, terms aimed at re-listing).
 
 ---
 
-## Current status (2026-10-30)
+## Current status (2026-10-31)
 
 Phases 1–7 are done (branch `phase-7-agency-fit`): prompts follow the profile, service-need
-detection, the new score, the social media audit, fast triage and agency lead sources.
+detection, the new score, the social media audit, fast triage, agency lead sources and more free sources (YC startups, no-website OSM businesses).
 Checks: `npm run typecheck`, `npm run lint`, 80 Vitest tests, 35 pytest tests, ruff, production
 build — all green. Signals, the YouTube feed and quick-audit timing (0.6–4.5 s) were checked
 against live sites; the worker's import chain was checked to load under its real runtime flags.
+**End-to-end run (31 Oct, Docker on):** the four hand-written migrations are applied (DB matches the
+schema); all 7 n8n workflows imported, and 01 (incl. the no-website mode), 05, 06 and 07 executed
+inside n8n against live data → LeadFlow (21 + 6 OSM, 73 HN hiring, 14 Show HN, 100 YC leads); the
+worker quick-audited them and queued/finished full Lighthouse audits; every page and lead tab loads.
+Fixed on the way: BullMQ 6 rejects `:` in job ids, so `deep-audit:` / `ai-draft:` jobs never queued
+(now `-`); triage recorded a failed audit on every lead when the worker started before the AI service
+(now waits via `agentsOnline()` and re-queues offline failures); n8n container got public DNS.
 **Actions for the user:**
-- Run migrations `20261030120000_service_needs`, `20261030150000_social_audits`,
-  `20261030170000_triage` and `20261030190000_source_signals`: start Docker Desktop,
-  `npm run services:up`, then `cd packages/db && npx prisma migrate deploy`. All four were written by
-  hand because Docker was off.
-- Import n8n workflows 05 and 06 (`integrations/n8n/README.md`); they were simulated against live
-  HN data but not yet run inside n8n.
-- Restart the worker (`npm run worker`): it now quick-audits every un-audited lead with a website
-  (turn off in Settings → Outreach).
+- Switch Windows DNS to 1.1.1.1 / 8.8.8.8: the router (192.168.100.1) fails to resolve many real
+  domains (e.g. hn.algolia.com, taigabilling.com), so ~40 audits of real sites failed with "DNS
+  lookup failed". Then re-queue them: Leads → filter → select → **Quick audit**.
 - Optional: add a YouTube Data API key in Settings → Integrations.
 - Fill in Settings → Profile → business name, description, and tick **Services you sell**.
 - Re-run audits (Force) on existing leads to get needs/fit; until then their score uses severity.
 Next ideas: deal-size estimate per need (needs a price list); PDF export of the social audit.
 
 **Open items**
-- [ ] AI keys: a Gemini key is saved and set as default, but Google answers "free tier is not
-      available for this project" — needs billing enabled at aistudio.google.com/billing (or an
-      Anthropic/OpenAI key). Until then every AI button returns that error; nothing else is affected.
+- [ ] AI keys: none saved since the database was re-seeded (an earlier Gemini key needed billing at
+      aistudio.google.com/billing). Add an Anthropic/OpenAI/Gemini key in Settings → AI; until then AI
+      buttons are unavailable; everything else works.
 - [ ] `apps/agents` Docker image not yet built successfully (pip/npm downloads reset by the network).
       Locally the AI service runs fine with `npm run agents`.
-- [ ] n8n: create the owner account at http://localhost:5678; add an IMAP credential to activate workflow 03.
-- [ ] Test data to clean up: "Lahore Smile Studio", "Webhook Test Co", "Webhook Test Two",
-      "New Clinic Owner", "Dr. Booked" (the 20 `osm`-tagged restaurants are real leads).
+- [ ] n8n: create the owner account at http://localhost:5678; add an IMAP credential to activate workflow 03;
+      set the webhook in Settings → Integrations (`http://localhost:5678/webhook/leadflow`) and activate
+      02/04 (the DB re-seed cleared the webhook; the integration token was restored from `.env`).
+- [ ] Demo data from the seed: 20 leads with fake `*.example` websites (their audits fail by design).
 
 **Ideas for later (all free)**
 - More lead sources via official free tiers (Google Places API, Foursquare Places) as n8n workflows

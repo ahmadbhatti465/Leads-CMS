@@ -1,4 +1,5 @@
 import { prisma } from "@leadflow/db";
+import { AgentsError, agentsOnline } from "@/lib/ai/agents-client";
 import { runLeadTask } from "@/lib/ai/run";
 import { notify } from "@/lib/notify";
 import { rescoreLeads } from "@/lib/rescore";
@@ -42,8 +43,12 @@ async function pickLeads(limit: number) {
 
 /** One triage pass. Returns how many leads were checked and which ones earned a full audit. */
 export async function triageTick(limit = TRIAGE_BATCH) {
+  const idle = { checked: 0, failed: 0, deep: [] as { leadId: string; userId: string }[] };
+  // Audits run in the AI service: while it's down (e.g. the worker started first), wait for the next tick
+  // instead of recording a failed audit on every lead, which would stop them being picked again.
+  if (!(await agentsOnline())) return { ...idle, offline: true };
   const leads = await pickLeads(limit);
-  if (!leads.length) return { checked: 0, failed: 0, deep: [] as { leadId: string; userId: string }[] };
+  if (!leads.length) return idle;
   // Clear requests up front so a crash can't loop on the same lead.
   await prisma.lead.updateMany({ where: { id: { in: leads.map((l) => l.id) } }, data: { triageRequestedAt: null } });
 
@@ -51,6 +56,12 @@ export async function triageTick(limit = TRIAGE_BATCH) {
     runLeadTask(l.userId, "audit", { leadId: l.id, force: l.force, quick: true, ai: false }, silent),
   );
   for (const [i, r] of results.entries()) if (r.status === "rejected") console.error("[triage]", leads[i].id, (r.reason as Error)?.message);
+  // The service went away mid-pass: ask again, so these leads are retried once it's back.
+  const offline = leads.filter((_, i) => {
+    const r = results[i];
+    return r.status === "rejected" && r.reason instanceof AgentsError && r.reason.status === 503;
+  });
+  if (offline.length) await prisma.lead.updateMany({ where: { id: { in: offline.map((l) => l.id) } }, data: { triageRequestedAt: new Date() } });
 
   await rescoreLeads({ leadIds: leads.map((l) => l.id) });
   const scored = await prisma.lead.findMany({

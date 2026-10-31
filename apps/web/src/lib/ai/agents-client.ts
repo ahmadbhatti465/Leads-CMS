@@ -51,6 +51,16 @@ async function post(path: string, body: unknown, timeoutMs: number): Promise<Res
   }
 }
 
+/** True when the AI service answers its health check (background jobs wait instead of failing every lead). */
+export async function agentsOnline(timeoutMs = 3000) {
+  try {
+    const res = await fetch(agentsUrl("/health"), { signal: AbortSignal.timeout(timeoutMs), cache: "no-store" });
+    return res.ok;
+  } catch {
+    return false;
+  }
+}
+
 async function errorFrom(res: Response): Promise<AgentsError> {
   const body = (await res.json().catch(() => null)) as { error?: string; detail?: unknown; usage?: UsageEntry[] } | null;
   const message = body?.error ?? (typeof body?.detail === "string" ? body.detail : `AI service error (${res.status})`);
