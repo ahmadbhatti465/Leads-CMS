@@ -115,6 +115,11 @@ services:
       LEADFLOW_TOKEN: ${LEADFLOW_TOKEN:-}
     extra_hosts:
       - "host.docker.internal:host-gateway" # reach LeadFlow running on the host (npm run dev), also on Linux
+    # Public resolvers for the lead-source APIs: some home routers fail to resolve hosts like
+    # hn.algolia.com. Compose service names (web, postgres) still resolve through Docker's own DNS.
+    dns:
+      - 1.1.1.1
+      - 8.8.8.8
     volumes:
       - n8n-data:/home/node/.n8n
       - ./integrations/n8n:/workflows:ro
