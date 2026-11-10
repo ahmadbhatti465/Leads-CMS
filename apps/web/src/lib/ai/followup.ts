@@ -10,7 +10,7 @@ import { AgentsError, auditDigest, callAgent, leadPayload, profilePayload } from
 import { resolveProviders } from "./providers";
 import { socialContext } from "./run";
 import { logUsage } from "./usage";
-import { emitSoon } from "@/lib/integrations";
+import { emitSoon, transaction } from "@/lib/integrations";
 
 const HISTORY_LIMIT = 30;
 
@@ -134,7 +134,7 @@ export async function classifyAndApply(userId: string, interactionId: string): P
   const plan = planForReply(c.label, c.remind_in_days);
   const actions: string[] = [];
 
-  await prisma.$transaction(async (tx) => {
+  await transaction(async (tx) => {
     await tx.interaction.update({
       where: { id: interactionId },
       data: { classification: c.label as ReplyClass, meta: { summary: c.summary, confidence: c.confidence } },

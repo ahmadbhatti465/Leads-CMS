@@ -129,12 +129,19 @@ AI-Lead-CRM/
 
 **First run.** If no user exists, `/login` redirects to `/setup`. Setup creates the owner
 account (bcrypt-hashed password), default settings and the 8 default pipeline stages, then signs
-you in. `/setup` disables itself once an owner exists. (Alternatively `npm run db:seed` creates
-the owner from `SEED_OWNER_*` plus 20 sample leads.)
+you in. `/setup` disables itself once an owner exists; the account is created under a Postgres
+advisory lock with a re-check, so two simultaneous setups can't both create an owner. If
+`SETUP_TOKEN` is set, `/setup` asks for it (compared in constant time) — use it on a public server so
+nobody can claim the owner account first. (Alternatively `npm run db:seed` creates the owner from
+`SEED_OWNER_*` plus 20 sample leads.)
 
 **Login.** Auth.js (next-auth v5) with an email + password credentials provider
 (`apps/web/src/auth.ts`). Sessions are signed JWT cookies. Wrong passwords take the same time as
-unknown emails, so the login can't be used to discover which emails exist.
+unknown emails, so the login can't be used to discover which emails exist. Failed logins are
+counted in memory (`src/lib/rate-limit.ts`): 5 per account or 20 per IP (first `X-Forwarded-For`
+address) within 15 minutes, then sign-in is refused with *"Too many failed attempts"* until the
+window ends; a correct password clears the account's counter. The password can be changed in
+Settings → Profile → Password (current password required).
 
 **Protection layers**
 - `src/proxy.ts` redirects signed-out visitors to `/login` (a fast first check).
@@ -146,8 +153,20 @@ unknown emails, so the login can't be used to discover which emails exist.
   before being stored. The browser only ever sees a masked value like `sk-...abcd`.
 - The AI service is internal: every request needs the `X-Internal-Secret` header, and in Docker
   it isn't exposed outside the network.
-- The website fetcher refuses localhost / private-network addresses and re-checks every redirect
-  (protects your network from a malicious lead URL).
+- The website fetcher refuses localhost / private-network addresses (incl. carrier-grade NAT
+  100.64/10) and re-checks every redirect (protects your network from a malicious lead URL). The
+  check and the connection use the same DNS answer: the HTTP client's connection layer
+  (`_PinnedBackend` in `fetch.py`) resolves, checks and connects to that address, so a domain
+  can't pass the check and then re-resolve to an internal IP (DNS rebinding). TLS still verifies the
+  certificate for the real hostname.
+- Lighthouse's Chrome follows redirects itself, so its final URL is checked afterwards and the
+  result discarded if it landed on a private address. In Docker the AI service sits on its own
+  network (`agents`: only Postgres and the web app), so Chrome can't reach Redis or n8n at all.
+- Every AI prompt ends with a rule that website text, replies and screenshots are data, not
+  instructions (`UNTRUSTED_RULE` in `apps/agents/app/prompts.py`). Nothing is ever sent
+  automatically, so the worst a crafted reply can do is mislabel itself.
+- Headers: a Content-Security-Policy (same-origin only, no plugins, no framing; `next.config.ts`),
+  `X-Frame-Options: DENY`, `nosniff`; Caddy adds HSTS in production.
 
 ---
 
@@ -234,7 +253,9 @@ Browser ──POST /api/ai/{research|audit|scripts}──▶ Next.js route (src/
 ```
 
 The browser hook `useAgentTask()` (`src/hooks/use-agent-task.ts`) reads the stream and shows the
-progress lines live. Follow-up drafting and reply classification use the non-streaming call
+progress lines live. If the browser goes away mid-run (tab closed, **Cancel**), the route stops
+sending progress but the run continues and its result and token usage are saved — the AI work is
+already paid for. Follow-up drafting and reply classification use the non-streaming call
 (`callAgent()` in `src/lib/ai/agents-client.ts`).
 
 **Keys are never stored by the AI service.** The web app decrypts them per request and passes
@@ -493,11 +514,15 @@ All in `src/lib/sequences/schedule.ts` (pure, unit-tested), using **your timezon
 | `minute-tick` | every minute | wakes snoozed tasks, sends **meeting reminders** (30 min before), sends **"follow-ups due"** alerts once per task, and sends the **morning digest** at your chosen time. |
 | `rescore` | every 6 h (and at startup) | recalculates every lead's score. |
 | `triage-tick` | every 2 min | fast triage (§6.9): quick-audits up to 20 new or requested leads, rescores them, queues `deep-audit` for strong ones. |
-| `deep-audit` | on demand, separate `leadflow-audit` queue, one at a time | full audit (Lighthouse; AI only if allowed), then a *Hot lead* notification if the score holds. |
+| `deep-audit` | on demand, separate `leadflow-audit` queue, one at a time | full audit (Lighthouse; AI only if allowed), then a *Hot lead* notification if the score holds. Job id `deep-audit-<leadId>` keeps a lead from being queued twice while it waits; an old finished or failed job with that id is removed first, since BullMQ would otherwise silently skip the re-queue. |
 | `backup` | 03:00 daily (your TZ) | `pg_dump` → gzip → `BACKUP_DIR`, keeping the newest `BACKUP_KEEP` (14). |
 
 While a task is waiting for you, the enrollment's `nextRunAt` is cleared, so the same step is
-never created twice.
+never created twice. Deleting a lead stops its sequences and closes its open tasks, and the
+minute-tick alerts ignore tasks of deleted leads.
+
+In Docker the worker waits for the web container's healthcheck (migrations applied, server
+answering) before it starts.
 
 ### 8.4 Today view and the manual email workflow
 
@@ -613,16 +638,19 @@ ready, today's meetings, and yesterday's touches and replies. Sent once per day 
   **Reply rate** = contacted leads who wrote back after your first touch in that group (per lead,
   not per message). Time range: 30 days / 90 days / 12 months / all time.
 - **AI usage** (`/ai-usage`): this month's spend vs budget, calls and tokens, daily cost, cost by
-  agent and by model, recent calls (including failed attempts).
+  agent and by model, recent calls (including failed attempts). An answer that came back in the
+  wrong format still counts its tokens and cost, since the provider bills for it.
 - **Do-not-contact** (Settings): paste emails, whole domains or phone numbers. Matching leads
   are listed, are skipped when enrolling, and trigger a warning before logging a message.
   Unsubscribes are added automatically.
 - **Backups** (Settings → Backup & export): nightly `pg_dump` (uses a local `pg_dump` if
   installed, otherwise the one inside the Postgres container), newest 14 kept, **Back up now**
-  button. Restore with
+  button. The database password reaches `pg_dump` through `PGPASSWORD`, never the command line,
+  and dumps are written with owner-only permissions (`0600`, folder `0700`; no effect on Windows).
+  Restore with
   `gunzip -c backups/<file>.sql.gz | docker compose exec -T postgres psql -U leadflow -d leadflow`.
 - **Export all data** (`/api/export-all`): everything as one JSON file — never includes password
-  hashes, API keys or bot tokens. Leads alone can be exported as CSV.
+  hashes, API keys, bot tokens, the webhook signing secret or the integration token hash. Leads alone can be exported as CSV.
 - **Integrations / n8n** (Settings → Integrations, `src/lib/integrations.ts`,
   `src/app/api/integrations/*`): a Bearer token (only its SHA-256 hash is stored) lets n8n add
   leads (same cleanup + dedupe as CSV import, `src/lib/leads/ingest.ts`), log replies and meetings,
@@ -746,16 +774,26 @@ move to Call Booked, pause sequences). Full reference: `integrations/n8n/README.
 `{ event, sentAt, data }` with `X-LeadFlow-Event` and `X-LeadFlow-Signature: sha256=<HMAC of raw
 body>`. Sending is fire-and-forget with a 10 s timeout, so a down n8n never breaks the app. Events
 are emitted from lead create/import, stage changes, quick-log replies and meetings, reply
-classification and the worker's due-task check.
+classification and the worker's due-task check. Events raised inside a database transaction are
+held back until it commits: write such transactions with `transaction()` from
+`src/lib/integrations.ts` instead of `prisma.$transaction(fn)` (an `AsyncLocalStorage` queue that
+`emitSoon` fills and that is dropped on rollback), so n8n never hears about a change that didn't happen.
+
+**Webhook authentication in n8n.** Workflow 02 recomputes the HMAC with `LEADFLOW_WEBHOOK_SECRET`
+and ignores unsigned or forged events; workflow 04 only accepts bookings whose URL carries
+`?token=<BOOKING_WEBHOOK_TOKEN>`. Both fail closed when their secret isn't set. Workflow 02's email
+finder resolves the lead's host first and skips private/internal addresses and single-label names,
+and doesn't follow redirects (lead websites come from public, editable sources). The Code nodes
+need `NODE_FUNCTION_ALLOW_BUILTIN=crypto,dns` (set in `docker-compose.yml`).
 
 **Workflows** (`integrations/n8n/*.json`, mounted into the container at `/workflows`):
 
 | # | Trigger | What it does |
 |---|---|---|
 | 01 | Manual / Monday 09:00 | Nominatim finds the city centre → Overpass (OpenStreetMap) searches a category within a radius → leads with a website are sent to `POST /leads` (duplicates skipped, tag `osm`). Edit the "Search settings" node. With `ONLY_WITH_WEBSITE = false` it also adds businesses with only a phone, email or social page (a Facebook/Instagram URL in the website tag counts as social, not a website), each with a *"No website listed"* `intent` + `needs: ["web"]`; businesses with no way to reach them are skipped. |
-| 02 | Webhook `/webhook/leadflow` (`lead.created`) | Reads the lead's own homepage + /contact for a public email, saves it, runs the free audit. |
+| 02 | Webhook `/webhook/leadflow` (`lead.created`, signed) | Verifies the signature, reads the lead's own homepage + /contact for a public email (public hosts only), saves it, runs the free audit. |
 | 03 | IMAP (read-only) | New inbox mail from known leads → `POST /replies` (needs your IMAP credential). |
-| 04 | Webhook `/webhook/booking` | Cal.com / Calendly booking → `POST /meetings`. |
+| 04 | Webhook `/webhook/booking?token=…` | Cal.com / Calendly booking with the right token → `POST /meetings`. |
 | 05 | Manual / monthly (2nd, 10:00) | HN search API → newest "Who is hiring?" thread → posts hiring for roles you offer → company website (not job boards) → `POST /leads` with `intent` + `needs` (tag `hn-hiring`). |
 | 06 | Manual / Monday 10:00 | HN search API → Show HN launches (last `DAYS`, ≥ `MIN_POINTS`) with their own domain → `POST /leads` with an `intent` signal (tag `show-hn`). |
 | 07 | Manual / Monday 10:30 | Downloads the open YC company directory (`yc-oss.github.io/api`, `hiring.json` or `all.json`) → active startups from batches that started in the last `MAX_AGE_MONTHS` (upcoming ones included), hiring, team ≤ `MAX_TEAM`, optional industry/region filters, own website → `POST /leads` with *"YC Fall 2026 startup, hiring now, team of 5"* as `intent` (tag `yc`). |

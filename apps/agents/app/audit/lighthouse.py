@@ -11,6 +11,7 @@ import tempfile
 from pathlib import Path
 from typing import Any
 
+from .. import fetch
 from ..config import ROOT, get_settings
 
 CATEGORIES = ["performance", "seo", "accessibility", "best-practices"]
@@ -105,4 +106,9 @@ def _run_sync(url: str, form_factor: str, timeout: int) -> dict[str, Any]:
 async def run_lighthouse(url: str, form_factor: str) -> dict[str, Any]:
     """Runs in a worker thread (works with any asyncio event loop, incl. Windows selector loops)."""
     timeout = get_settings().lighthouse_timeout_s
-    return await asyncio.to_thread(_run_sync, url, form_factor, timeout)
+    summary = await asyncio.to_thread(_run_sync, url, form_factor, timeout)
+    # Chrome follows redirects itself, outside our per-hop check: drop results that ended up on a
+    # private address. (Subresources are contained by the agents container's Docker network.)
+    if summary.get("final_url"):
+        await fetch.assert_public_url(summary["final_url"])
+    return summary

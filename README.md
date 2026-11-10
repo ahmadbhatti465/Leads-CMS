@@ -118,12 +118,19 @@ npm run worker    # scheduler: sequences, reminders, digest, backups
 
 ```bash
 git clone <your repo> leadflow && cd leadflow
-cp .env.example .env && nano .env        # fill secrets, and set DOMAIN=crm.yourdomain.com
+cp .env.example .env && nano .env        # fill secrets, set DOMAIN=crm.yourdomain.com and SETUP_TOKEN
 docker compose -f docker-compose.yml -f docker-compose.prod.yml up -d --build
 ```
 
-Caddy gets a free Let's Encrypt certificate automatically and proxies to the app. Postgres, Redis and the
-AI service are only reachable inside the Docker network.
+Caddy gets a free Let's Encrypt certificate automatically (with HSTS) and proxies to the app. Postgres,
+Redis and the AI service are only reachable inside the Docker network; the AI service, which opens
+untrusted websites in headless Chrome, sits on its own network and can't reach Redis or n8n.
+
+**Security on a public server:**
+- Set `SETUP_TOKEN` before the first start: `/setup` (creating the owner account) then asks for it, so a
+  stranger can't claim the account before you do. Or create the owner with `npm run db:seed` instead.
+- Sign-in locks for 15 minutes after 5 wrong passwords for an account (or 20 from one IP).
+- Change your password in **Settings → Profile → Password**.
 
 Update later with `git pull && docker compose -f docker-compose.yml -f docker-compose.prod.yml up -d --build`.
 
@@ -165,7 +172,9 @@ workflows in [`integrations/n8n/`](integrations/n8n/README.md): find leads on Op
 (including local businesses with no website), find companies hiring for the roles you offer
 (HN "Who is hiring?"), new startups (Show HN) and young funded startups (open YC directory), find a
 lead's email on its own website + auto-audit, log inbox replies (read-only IMAP), and turn
-Cal.com/Calendly bookings into meetings. n8n never sends email either.
+Cal.com/Calendly bookings into meetings. n8n never sends email either. The two webhook workflows only
+accept authenticated calls: set `LEADFLOW_WEBHOOK_SECRET` (workflow 02) and `BOOKING_WEBHOOK_TOKEN`
+(workflow 04) in `.env` — see the n8n README.
 
 ---
 
@@ -182,6 +191,8 @@ Cal.com/Calendly bookings into meetings. n8n never sends email either.
 
 - The worker runs `pg_dump` every night at 03:00 into `./backups` (`BACKUP_DIR`), keeping the newest 14
   (`BACKUP_KEEP`). **Settings → Backup & export → Back up now** runs one immediately.
+- Backups hold every lead's contact details and are not encrypted: they're written readable by the
+  owner only (on Linux), but keep copies somewhere private.
 - Copy the `backups` folder to another drive or a cloud folder now and then.
 - **Restore** a backup (replaces current data) — on Windows run this in Git Bash:
 
@@ -190,7 +201,7 @@ Cal.com/Calendly bookings into meetings. n8n never sends email either.
   ```
 
 - **Export all data** (Settings → Backup & export) downloads everything as JSON (never includes passwords,
-  API keys or bot tokens).
+  API keys, bot tokens, the webhook signing secret or the integration token hash).
 
 ## Development
 

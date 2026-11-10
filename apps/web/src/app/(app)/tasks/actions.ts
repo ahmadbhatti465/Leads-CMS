@@ -13,6 +13,7 @@ import { addDays, nextWorkingTime } from "@/lib/sequences/schedule";
 import { getSettings, requireUserId } from "@/lib/session";
 import { zonedToUtc } from "@/lib/time";
 import { rescoreSoon } from "@/lib/rescore";
+import { transaction } from "@/lib/integrations";
 
 function revalidateAll(leadId?: string | null) {
   revalidatePath("/");
@@ -58,7 +59,7 @@ export async function markSent(input: MarkSentInput): Promise<ActionResult<{ war
   const task = v.taskId ? await prisma.task.findFirst({ where: { id: v.taskId, userId } }) : null;
   if (v.taskId && !task) return fail("Task not found");
 
-  await prisma.$transaction(async (tx) => {
+  await transaction(async (tx) => {
     if (v.channel !== "done") {
       const row = await addInteraction(tx, v.leadId, {
         type: CHANNEL_TYPE[v.channel],
@@ -101,7 +102,7 @@ export async function skipTask(taskId: string): Promise<ActionResult> {
   const userId = await requireUserId();
   const task = await prisma.task.findFirst({ where: { id: taskId, userId } });
   if (!task) return fail("Task not found");
-  await prisma.$transaction(async (tx) => {
+  await transaction(async (tx) => {
     await tx.task.update({ where: { id: taskId }, data: { status: "SKIPPED", completedAt: new Date() } });
     if (task.enrollmentId) await advanceEnrollment(tx, task.enrollmentId);
   });
@@ -110,8 +111,16 @@ export async function skipTask(taskId: string): Promise<ActionResult> {
 }
 
 /** Snooze by N days, or reschedule to a specific date (yyyy-mm-dd, user's timezone). */
-export async function snoozeTask(taskId: string, until: { days?: number; date?: string }): Promise<ActionResult> {
+const snoozeSchema = z.object({
+  days: z.number().int().min(1).max(365).optional(),
+  date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/, "Pick a date").optional(),
+});
+
+export async function snoozeTask(taskId: string, input: z.input<typeof snoozeSchema>): Promise<ActionResult> {
   const userId = await requireUserId();
+  const parsedUntil = snoozeSchema.safeParse(input);
+  if (!parsedUntil.success) return firstIssue(parsedUntil.error);
+  const until = parsedUntil.data;
   const task = await prisma.task.findFirst({ where: { id: taskId, userId } });
   if (!task) return fail("Task not found");
   const settings = await getSettings(userId);
@@ -160,7 +169,7 @@ export async function classifyReply(interactionId: string): Promise<ActionResult
   const userId = await requireUserId();
   try {
     const outcome = await classifyAndApply(userId, interactionId);
-    const row = await prisma.interaction.findUnique({ where: { id: interactionId }, select: { leadId: true } });
+    const row = await prisma.interaction.findFirst({ where: { id: interactionId, lead: { userId } }, select: { leadId: true } });
     revalidateAll(row?.leadId);
     rescoreSoon([row?.leadId]);
     if (!outcome) return { ok: true, message: "Reply saved. Add an AI key to classify replies automatically.", data: null };

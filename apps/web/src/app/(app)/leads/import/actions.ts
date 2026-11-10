@@ -9,7 +9,7 @@ import { domainOf, firstNameOf, normalizeCountry, normalizeEmail, normalizePhone
 import { addInteraction, addMissingSocials } from "@/lib/leads/service";
 import { getSettings, requireUserId } from "@/lib/session";
 import { rescoreLeads } from "@/lib/rescore";
-import { emitSoon, leadSummary } from "@/lib/integrations";
+import { emitSoon, leadSummary, transaction } from "@/lib/integrations";
 
 /** Looks up existing leads that share any email, phone or website domain with the file. */
 export async function findExistingMatches(keys: {
@@ -133,7 +133,7 @@ export async function importChunk(
     }
     const draft = sanitizeDraft(item.draft, settings.defaultCountry);
     try {
-      await prisma.$transaction(async (tx) => {
+      await transaction(async (tx) => {
         if (item.action === "merge" && item.mergeInto) {
           const existing = await tx.lead.findFirst({ where: { id: item.mergeInto, userId, deletedAt: null } });
           if (!existing) throw new Error("Lead to merge into no longer exists");

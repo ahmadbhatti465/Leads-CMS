@@ -18,7 +18,7 @@ import { Timeline, type TimelineItem } from "@/components/leads/timeline";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
-import { getSettings, requireUserId } from "@/lib/session";
+import { getSettings, getUserId, requireUserId } from "@/lib/session";
 import { daysFromNow, formatDate, relativeTime, toDateInput } from "@/lib/time";
 import { offeredNeeds, type Fit, type ServiceNeed } from "@/lib/services";
 import { latestPerPlatform, siteSocialIssues, type SocialIssue, type SocialMetrics, type SocialPlatformKey } from "@/lib/social";
@@ -27,7 +27,8 @@ const LEAD_TABS = ["overview", "timeline", "scripts", "audit", "social", "tasks"
 
 export async function generateMetadata({ params }: PageProps<"/leads/[id]">): Promise<Metadata> {
   const { id } = await params;
-  const lead = await prisma.lead.findUnique({ where: { id }, select: { name: true } });
+  const userId = await getUserId();
+  const lead = userId ? await prisma.lead.findFirst({ where: { id, userId }, select: { name: true } }) : null;
   return { title: lead?.name ?? "Lead" };
 }
 

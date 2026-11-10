@@ -4,6 +4,15 @@ import { SERVICE_KEYS } from "@/lib/services";
 const optionalUrl = z.union([z.literal(""), z.url("Enter a full URL starting with https://")]);
 const hhmm = z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/, "Use HH:mm");
 
+export const passwordSchema = z
+  .object({
+    current: z.string().min(1, "Enter your current password"),
+    password: z.string().min(10, "Use at least 10 characters").max(200),
+    confirm: z.string(),
+  })
+  .refine((d) => d.password === d.confirm, { message: "Passwords don't match", path: ["confirm"] });
+export type PasswordInput = z.input<typeof passwordSchema>;
+
 export const profileSchema = z.object({
   myName: z.string().trim().max(100),
   businessName: z.string().trim().max(120),

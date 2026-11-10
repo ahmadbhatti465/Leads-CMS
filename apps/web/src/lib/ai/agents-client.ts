@@ -86,23 +86,28 @@ export async function* streamAgent(task: AgentTask, body: unknown, timeoutMs = 4
 
   const reader = res.body.pipeThrough(new TextDecoderStream()).getReader();
   let buffer = "";
-  for (;;) {
-    const { value, done } = await reader.read();
-    if (done) break;
-    buffer += value.replace(/\r\n/g, "\n");
-    let idx: number;
-    while ((idx = buffer.indexOf("\n\n")) >= 0) {
-      const block = buffer.slice(0, idx);
-      buffer = buffer.slice(idx + 2);
-      let event = "message";
-      const data: string[] = [];
-      for (const line of block.split("\n")) {
-        if (line.startsWith("event:")) event = line.slice(6).trim();
-        else if (line.startsWith("data:")) data.push(line.slice(5).trimStart());
+  try {
+    for (;;) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      buffer += value.replace(/\r\n/g, "\n");
+      let idx: number;
+      while ((idx = buffer.indexOf("\n\n")) >= 0) {
+        const block = buffer.slice(0, idx);
+        buffer = buffer.slice(idx + 2);
+        let event = "message";
+        const data: string[] = [];
+        for (const line of block.split("\n")) {
+          if (line.startsWith("event:")) event = line.slice(6).trim();
+          else if (line.startsWith("data:")) data.push(line.slice(5).trimStart());
+        }
+        if (!data.length || !["progress", "result", "error"].includes(event)) continue; // pings, comments
+        yield { event, data: JSON.parse(data.join("\n")) } as AgentEvent;
       }
-      if (!data.length || !["progress", "result", "error"].includes(event)) continue; // pings, comments
-      yield { event, data: JSON.parse(data.join("\n")) } as AgentEvent;
     }
+  } finally {
+    // The consumer may stop early (error event, exception): close the connection to the agents service.
+    await reader.cancel().catch(() => {});
   }
 }
 

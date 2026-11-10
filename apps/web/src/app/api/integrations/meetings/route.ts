@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server";
 import { z } from "zod";
 import { prisma } from "@leadflow/db";
-import { emitSoon, leadSummary } from "@/lib/integrations";
+import { emitSoon, leadSummary, transaction } from "@/lib/integrations";
 import { integrationRoute } from "@/lib/integration-api";
 import { addInteraction, advanceStageTo } from "@/lib/leads/service";
 import { normalizeEmail } from "@/lib/leads/normalize";
@@ -46,7 +46,7 @@ export const POST = integrationRoute(schema, async ({ userId, body }) => {
   const existing = await prisma.meeting.findFirst({ where: { leadId: lead.id, startsAt }, select: { id: true } });
   if (existing) return NextResponse.json({ leadId: lead.id, meetingId: existing.id, duplicate: true });
 
-  const meeting = await prisma.$transaction(async (tx) => {
+  const meeting = await transaction(async (tx) => {
     const m = await tx.meeting.create({
       data: { leadId: lead.id, startsAt, durationMin: body.durationMin, location: body.location ?? null, notes: body.notes ?? null },
     });

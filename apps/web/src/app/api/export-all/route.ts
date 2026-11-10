@@ -16,7 +16,7 @@ export async function GET() {
   const [user, settings, stages, tags, customFields, leads, interactions, scripts, audits, socialAudits, templates, sequences, enrollments, tasks, meetings, deals, dnc, notifications, aiUsage] =
     await Promise.all([
       prisma.user.findUniqueOrThrow({ where: { id: userId }, select: { id: true, email: true, name: true, createdAt: true } }),
-      prisma.settings.findUnique({ where: { userId }, omit: { telegramTokenEnc: true, youtubeApiKeyEnc: true } }),
+      prisma.settings.findUnique({ where: { userId }, omit: { telegramTokenEnc: true, youtubeApiKeyEnc: true, webhookSecretEnc: true, integrationTokenHash: true } }),
       prisma.pipelineStage.findMany({ where: { userId } }),
       prisma.tag.findMany({ where: { userId } }),
       prisma.customField.findMany({ where: { userId } }),

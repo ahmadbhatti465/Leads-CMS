@@ -17,7 +17,7 @@ import { haltLeadSequences } from "@/lib/sequences/engine";
 import { getSettings, requireUserId } from "@/lib/session";
 import { zonedToUtc } from "@/lib/time";
 import { rescoreSoon } from "@/lib/rescore";
-import { emitSoon, leadSummary } from "@/lib/integrations";
+import { emitSoon, leadSummary, transaction } from "@/lib/integrations";
 
 const ids = z.array(z.string().min(1)).min(1).max(5000);
 
@@ -42,7 +42,7 @@ export async function saveLead(id: string | null, input: LeadFormInput): Promise
   if (stageId && !(await prisma.pipelineStage.findFirst({ where: { id: stageId, userId } }))) return fail("Unknown stage");
   const nextFollowUpAt = parsed.data.nextFollowUpAt ? zonedToUtc(parsed.data.nextFollowUpAt, settings.timezone) : null;
 
-  const leadId = await prisma.$transaction(async (tx) => {
+  const leadId = await transaction(async (tx) => {
     if (id) {
       await assertLeadOwner(userId, id);
       await tx.lead.update({ where: { id }, data: { ...data, nextFollowUpAt } });
@@ -67,14 +67,23 @@ export async function deleteLeads(leadIds: string[]): Promise<ActionResult> {
   const userId = await requireUserId();
   const parsed = ids.safeParse(leadIds);
   if (!parsed.success) return fail("Nothing selected");
+  const now = new Date();
   const { count } = await prisma.lead.updateMany({
     where: { id: { in: parsed.data }, userId, deletedAt: null },
-    data: { deletedAt: new Date() },
+    data: { deletedAt: now },
   });
-  await prisma.sequenceEnrollment.updateMany({
-    where: { leadId: { in: parsed.data }, status: { in: ["ACTIVE", "PAUSED"] } },
-    data: { status: "STOPPED", pausedReason: "Lead deleted" },
-  });
+  // Stop their sequences and close their open tasks so they don't keep showing up as due.
+  const owned = { leadId: { in: parsed.data }, lead: { userId } };
+  await prisma.$transaction([
+    prisma.sequenceEnrollment.updateMany({
+      where: { ...owned, status: { in: ["ACTIVE", "PAUSED"] } },
+      data: { status: "STOPPED", pausedReason: "Lead deleted", nextRunAt: null },
+    }),
+    prisma.task.updateMany({
+      where: { ...owned, userId, status: { in: ["OPEN", "SNOOZED"] } },
+      data: { status: "SKIPPED", completedAt: now },
+    }),
+  ]);
   revalidateLeads();
   return { ok: true, message: `Deleted ${count} lead${count === 1 ? "" : "s"}` };
 }
@@ -110,7 +119,7 @@ export async function bulkSetStage(leadIds: string[], stageId: string): Promise<
   const parsed = ids.safeParse(leadIds);
   if (!parsed.success) return fail("Nothing selected");
   let moved = 0;
-  await prisma.$transaction(
+  await transaction(
     async (tx) => {
       for (const id of parsed.data) if (await changeStage(tx, userId, id, stageId || null)) moved++;
     },
@@ -133,7 +142,7 @@ export async function moveLead(leadId: string, stageId: string, prevOrder: numbe
         : nextOrder != null
           ? nextOrder - 1
           : 0;
-  await prisma.$transaction(async (tx) => {
+  await transaction(async (tx) => {
     await changeStage(tx, userId, leadId, stageId);
     await tx.lead.update({ where: { id: leadId }, data: { stageOrder } });
   });
@@ -221,7 +230,7 @@ export async function logInteraction(input: LogInteractionInput): Promise<Action
   if (v.kind === "loom" && !v.url) return fail("Add the Loom link");
   if (v.kind === "meeting" && !v.meetingAt) return fail("Pick the meeting date and time");
 
-  const result = await prisma.$transaction(async (tx) => {
+  const result = await transaction(async (tx) => {
     if (v.kind === "meeting") {
       const startsAt = zonedToUtc(v.meetingAt!, timezone);
       if (!startsAt) throw new Error("Invalid meeting time");

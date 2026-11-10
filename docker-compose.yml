@@ -18,12 +18,20 @@ x-app-env: &app-env
   VAPID_SUBJECT: ${VAPID_SUBJECT:-mailto:admin@localhost}
   BACKUP_DIR: /backups
   BACKUP_KEEP: ${BACKUP_KEEP:-14}
+  SETUP_TOKEN: ${SETUP_TOKEN:-}
   TZ: ${TZ:-Asia/Karachi}
+
+# Two networks: "agents" holds the AI service, which runs headless Chrome against untrusted websites,
+# so it can reach only what it needs (Postgres, and the web app that calls it), not Redis or n8n.
+networks:
+  core:
+  agents:
 
 services:
   postgres:
     image: pgvector/pgvector:pg17
     restart: unless-stopped
+    networks: [core, agents]
     environment:
       POSTGRES_USER: ${POSTGRES_USER:-leadflow}
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD}
@@ -41,6 +49,7 @@ services:
   redis:
     image: redis:7-alpine
     restart: unless-stopped
+    networks: [core]
     command: ["redis-server", "--appendonly", "yes", "--maxmemory-policy", "noeviction"]
     ports:
       - "127.0.0.1:${REDIS_PORT:-6379}:6379"
@@ -58,11 +67,19 @@ services:
       dockerfile: apps/web/Dockerfile
     restart: unless-stopped
     environment: *app-env
+    networks: [core, agents]
     ports:
       - "127.0.0.1:3000:3000"
     depends_on:
       postgres: { condition: service_healthy }
       redis: { condition: service_healthy }
+    # Healthy once migrations ran and the server answers, so the worker never starts on an old schema.
+    healthcheck:
+      test: ["CMD-SHELL", "wget -q -O /dev/null http://127.0.0.1:3000/login || exit 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 30
+      start_period: 60s
 
   worker:
     build:
@@ -71,20 +88,21 @@ services:
     restart: unless-stopped
     command: ["npm", "run", "worker", "-w", "@leadflow/web"]
     environment: *app-env
+    networks: [core, agents]
     volumes:
       - ./backups:/backups
     depends_on:
       postgres: { condition: service_healthy }
       redis: { condition: service_healthy }
-      web: { condition: service_started }
+      web: { condition: service_healthy }
 
   agents:
     build:
       context: apps/agents
     restart: unless-stopped
+    networks: [agents]
     environment:
       DATABASE_URL: postgresql://${POSTGRES_USER:-leadflow}:${POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB:-leadflow}
-      REDIS_URL: redis://redis:6379
       AGENTS_INTERNAL_SECRET: ${AGENTS_INTERNAL_SECRET}
       PRICES_OVERRIDE: ${PRICES_OVERRIDE:-}
       EMBEDDING_MODEL: ${EMBEDDING_MODEL:-BAAI/bge-small-en-v1.5}
@@ -98,6 +116,7 @@ services:
   n8n:
     image: n8nio/n8n:2.45.6
     restart: unless-stopped
+    networks: [core]
     ports:
       - "127.0.0.1:${N8N_PORT:-5678}:5678"
     environment:
@@ -113,6 +132,11 @@ services:
       N8N_BLOCK_ENV_ACCESS_IN_NODE: "false"
       LEADFLOW_API: ${LEADFLOW_API:-http://host.docker.internal:3000/api/integrations}
       LEADFLOW_TOKEN: ${LEADFLOW_TOKEN:-}
+      # Webhook checks in the bundled workflows: 02 verifies LeadFlow's HMAC signature with
+      # LEADFLOW_WEBHOOK_SECRET; 04 only accepts bookings whose URL carries ?token=BOOKING_WEBHOOK_TOKEN.
+      LEADFLOW_WEBHOOK_SECRET: ${LEADFLOW_WEBHOOK_SECRET:-}
+      BOOKING_WEBHOOK_TOKEN: ${BOOKING_WEBHOOK_TOKEN:-}
+      NODE_FUNCTION_ALLOW_BUILTIN: crypto,dns
     extra_hosts:
       - "host.docker.internal:host-gateway" # reach LeadFlow running on the host (npm run dev), also on Linux
     # Public resolvers for the lead-source APIs: some home routers fail to resolve hosts like

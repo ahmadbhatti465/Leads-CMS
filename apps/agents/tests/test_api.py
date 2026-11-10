@@ -150,6 +150,22 @@ async def test_private_urls_are_blocked():
         await assert_public_url("http://127.0.0.1:5432/")
     with pytest.raises(AgentError):
         await assert_public_url("http://localhost/admin")
+    with pytest.raises(AgentError):
+        await assert_public_url("http://100.64.0.1/")  # carrier-grade NAT
+
+
+async def test_connections_are_pinned_to_the_checked_address(monkeypatch):
+    """DNS rebinding: the connection re-checks the host's addresses itself, so a host that turns
+    private after the first check is refused at connect time."""
+    from app import fetch
+
+    async def private(_host):
+        return ["10.0.0.5"]
+
+    monkeypatch.setattr(fetch, "_resolve", private)
+    async with fetch.client() as http:
+        with pytest.raises(AgentError):
+            await http.get("http://rebinding.example/")
 
 
 IMG = "data:image/png;base64,iVBORw0KGgo="

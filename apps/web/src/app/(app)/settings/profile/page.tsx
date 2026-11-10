@@ -1,6 +1,7 @@
 import type { Metadata } from "next";
 import { getSettings, requireUserId } from "@/lib/session";
 import { isServiceKey } from "@/lib/services";
+import { PasswordForm } from "./password-form";
 import { ProfileForm } from "./profile-form";
 
 export const metadata: Metadata = { title: "Profile settings" };
@@ -8,6 +9,7 @@ export const metadata: Metadata = { title: "Profile settings" };
 export default async function ProfileSettingsPage() {
   const s = await getSettings(await requireUserId());
   return (
+    <>
     <ProfileForm
       defaults={{
         myName: s.myName ?? "",
@@ -21,5 +23,7 @@ export default async function ProfileSettingsPage() {
         offeredServices: s.offeredServices.filter(isServiceKey),
       }}
     />
+    <PasswordForm />
+    </>
   );
 }

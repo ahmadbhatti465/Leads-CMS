@@ -1,6 +1,38 @@
 import { createHmac } from "node:crypto";
 import { describe, expect, it } from "vitest";
-import { generateToken, hashToken, signPayload } from "./integrations";
+import { emitSoon, generateToken, hashToken, signPayload, withDeferredEvents } from "./integrations";
+
+describe("deferred webhook events", () => {
+  it("sends events raised inside the work only after it succeeds", async () => {
+    const sent: string[] = [];
+    const result = await withDeferredEvents(
+      async () => {
+        emitSoon("u1", "lead.created", { id: "a" });
+        await Promise.resolve();
+        emitSoon("u1", "lead.won", { id: "a" });
+        expect(sent).toEqual([]); // nothing goes out before the work finishes
+        return 42;
+      },
+      (_u, event) => sent.push(event),
+    );
+    expect(result).toBe(42);
+    expect(sent).toEqual(["lead.created", "lead.won"]);
+  });
+
+  it("drops the events when the work fails (rolled-back transaction)", async () => {
+    const sent: string[] = [];
+    await expect(
+      withDeferredEvents(
+        async () => {
+          emitSoon("u1", "lead.created", { id: "a" });
+          throw new Error("rollback");
+        },
+        (_u, event) => sent.push(event),
+      ),
+    ).rejects.toThrow("rollback");
+    expect(sent).toEqual([]);
+  });
+});
 
 describe("integration tokens", () => {
   it("creates prefixed random tokens and stores only a hash", () => {

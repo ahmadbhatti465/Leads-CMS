@@ -3,7 +3,7 @@ import { z } from "zod";
 import { prisma } from "@leadflow/db";
 import { AgentsError } from "@/lib/ai/agents-client";
 import { classifyAndApply } from "@/lib/ai/followup";
-import { emitSoon, leadSummary } from "@/lib/integrations";
+import { emitSoon, leadSummary, transaction } from "@/lib/integrations";
 import { integrationRoute } from "@/lib/integration-api";
 import { addInteraction, advanceStageTo } from "@/lib/leads/service";
 import { normalizeEmail } from "@/lib/leads/normalize";
@@ -45,7 +45,7 @@ export const POST = integrationRoute(schema, async ({ userId, body }) => {
   });
   if (duplicate) return NextResponse.json({ matched: true, duplicate: true, leadId: lead.id, interactionId: duplicate.id });
 
-  const interaction = await prisma.$transaction(async (tx) => {
+  const interaction = await transaction(async (tx) => {
     const row = await addInteraction(tx, lead.id, {
       type: body.platform === "email" ? "EMAIL" : "DM",
       direction: "IN",

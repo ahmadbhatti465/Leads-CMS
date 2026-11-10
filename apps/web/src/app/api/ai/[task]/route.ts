@@ -23,11 +23,18 @@ export async function POST(req: NextRequest, ctx: RouteContext<"/api/ai/[task]">
   if (!parsed.success) return NextResponse.json({ error: parsed.error.issues[0]?.message ?? "Invalid request" }, { status: 400 });
 
   const encoder = new TextEncoder();
+  // If the browser goes away (tab closed, Cancel), the run keeps going and is saved: the AI work is
+  // already paid for. Only the progress messages stop.
+  let open = true;
   const stream = new ReadableStream({
     async start(controller) {
-      let open = true;
       const send = (event: string, data: Record<string, unknown>) => {
-        if (open) controller.enqueue(encoder.encode(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`));
+        if (!open) return;
+        try {
+          controller.enqueue(encoder.encode(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`));
+        } catch {
+          open = false;
+        }
       };
       try {
         await runLeadTask(userId, task as (typeof TASKS)[number], parsed.data, send);
@@ -36,9 +43,18 @@ export async function POST(req: NextRequest, ctx: RouteContext<"/api/ai/[task]">
         if (!(err instanceof AgentsError)) console.error("[ai]", err);
         send("error", { error: message });
       } finally {
-        open = false;
-        controller.close();
+        if (open) {
+          open = false;
+          try {
+            controller.close();
+          } catch {
+            // already closed by the client
+          }
+        }
       }
+    },
+    cancel() {
+      open = false;
     },
   });
 

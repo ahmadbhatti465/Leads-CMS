@@ -17,7 +17,7 @@ export default async function SetupPage() {
       <p className="mb-5 text-sm text-muted-foreground">
         This is a one-time setup. Your data stays in your own database.
       </p>
-      <AuthForm mode="setup" />
+      <AuthForm mode="setup" needsSetupToken={!!process.env.SETUP_TOKEN} />
     </>
   );
 }

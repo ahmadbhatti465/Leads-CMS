@@ -1,13 +1,22 @@
 "use server";
 
+import { timingSafeEqual } from "node:crypto";
 import bcrypt from "bcryptjs";
-import { AuthError } from "next-auth";
+import { AuthError, CredentialsSignin } from "next-auth";
 import { redirect } from "next/navigation";
 import { z } from "zod";
 import { prisma, DEFAULT_STAGES, DEFAULT_MODELS } from "@leadflow/db";
 import { signIn, signOut } from "@/auth";
 
 export type FormState = { error?: string } | undefined;
+
+function setupTokenMatches(value: FormDataEntryValue | null) {
+  const expected = process.env.SETUP_TOKEN;
+  if (!expected) return true;
+  const given = Buffer.from(typeof value === "string" ? value : "");
+  const want = Buffer.from(expected);
+  return given.length === want.length && timingSafeEqual(given, want);
+}
 
 function safeRedirect(target: FormDataEntryValue | null) {
   const value = typeof target === "string" ? target : "/";
@@ -23,6 +32,9 @@ export async function login(_prev: FormState, formData: FormData): Promise<FormS
       redirectTo: safeRedirect(formData.get("callbackUrl")),
     });
   } catch (err) {
+    if (err instanceof CredentialsSignin && err.code === "rate_limited") {
+      return { error: "Too many failed attempts. Wait 15 minutes and try again." };
+    }
     if (err instanceof AuthError) return { error: "Wrong email or password." };
     throw err; // NEXT_REDIRECT on success
   }
@@ -40,20 +52,30 @@ const setupSchema = z
 /** First-run only: creates the owner account. Disabled once any user exists. */
 export async function setupOwner(_prev: FormState, formData: FormData): Promise<FormState> {
   if ((await prisma.user.count()) > 0) redirect("/login");
+  // On a public server, SETUP_TOKEN stops a stranger from claiming the owner account before you do.
+  if (!setupTokenMatches(formData.get("setupToken"))) return { error: "Wrong setup token (see SETUP_TOKEN in your .env)." };
   const parsed = setupSchema.safeParse(Object.fromEntries(formData));
   if (!parsed.success) return { error: parsed.error.issues[0]?.message ?? "Invalid input" };
   const { name, email, password } = parsed.data;
+  const passwordHash = await bcrypt.hash(password, 12);
 
-  await prisma.user.create({
-    data: {
-      name,
-      email,
-      passwordHash: await bcrypt.hash(password, 12),
-      role: "OWNER",
-      settings: { create: { myName: name, defaultModels: DEFAULT_MODELS } },
-      stages: { create: DEFAULT_STAGES.map((s, order) => ({ ...s, order })) },
-    },
+  // A lock + re-check inside the transaction, so two simultaneous setups can't both create an owner.
+  const created = await prisma.$transaction(async (tx) => {
+    await tx.$queryRaw`SELECT pg_advisory_xact_lock(724501)`;
+    if ((await tx.user.count()) > 0) return false;
+    await tx.user.create({
+      data: {
+        name,
+        email,
+        passwordHash,
+        role: "OWNER",
+        settings: { create: { myName: name, defaultModels: DEFAULT_MODELS } },
+        stages: { create: DEFAULT_STAGES.map((s, order) => ({ ...s, order })) },
+      },
+    });
+    return true;
   });
+  if (!created) redirect("/login");
 
   try {
     await signIn("credentials", { email, password, redirectTo: "/settings/profile" });

@@ -224,9 +224,35 @@ services and can pay. Done in this order:
       identifiable company site, mostly big firms or agencies: 7 usable leads from ~500 jobs), Remotive
       (12 jobs, terms aimed at re-listing).
 
+### Phase 8 — Security & reliability audit (2026-11-11)
+- [x] n8n webhooks authenticated: 02 verifies LeadFlow's HMAC (`LEADFLOW_WEBHOOK_SECRET`), 04 needs
+      `?token=BOOKING_WEBHOOK_TOKEN`; 02's email finder skips private/internal hosts and redirects
+- [x] Deep audits can be re-queued (old finished/failed BullMQ job with the same id removed first)
+- [x] AI runs survive the browser disconnecting (progress stream tolerates a closed client)
+- [x] Login lockout (5 per account / 20 per IP per 15 min), change password, optional `SETUP_TOKEN`,
+      race-free first-run setup
+- [x] SSRF: DNS pinned at connect time (no rebinding), CGNAT blocked, Lighthouse final URL checked,
+      agents container on its own Docker network
+- [x] Webhook events from transactions sent only after commit (`transaction()` helper)
+- [x] Deleted leads: open tasks closed, no due alerts; user scoping tightened (metadata, enrollments,
+      interaction lookup, `getUserId` checks the user exists)
+- [x] Export-all omits webhook secret + token hash; malformed AI answers still log tokens/cost
+- [x] CSP + HSTS, backups with `PGPASSWORD` + owner-only files, prompt rule against injected instructions
+- [x] Docker: web healthcheck, worker waits for it; CI runs `next build` and builds both images
+- [ ] Encrypted backups (needs a matching restore tool)
+
 ---
 
-## Current status (2026-10-31)
+## Current status (2026-11-11)
+
+**Security audit (11 Nov):** every finding above fixed except backup encryption. Checks: typecheck,
+lint, 85 Vitest tests, 36 pytest tests, ruff, production build — all green. The n8n webhook checks were
+tested inside the running n8n (signed/forged events, private hosts, booking token).
+**Actions for the user:** put `LEADFLOW_WEBHOOK_SECRET` (rotate it in Settings → Integrations to see
+one) and `BOOKING_WEBHOOK_TOKEN` in `.env`, then `docker compose up -d n8n`; set `SETUP_TOKEN` before
+deploying to a VPS; delete the two `probe` workflows from n8n.
+
+### Earlier status (2026-10-31)
 
 Phases 1–7 are done (branch `phase-7-agency-fit`): prompts follow the profile, service-need
 detection, the new score, the social media audit, fast triage, agency lead sources and more free sources (YC startups, no-website OSM businesses).

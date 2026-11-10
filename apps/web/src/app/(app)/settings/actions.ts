@@ -1,5 +1,6 @@
 "use server";
 
+import bcrypt from "bcryptjs";
 import { revalidatePath } from "next/cache";
 import { z } from "zod";
 import { prisma, AGENT_NAMES, type AiProvider } from "@leadflow/db";
@@ -12,12 +13,14 @@ import {
   apiKeySchema,
   hoursSchema,
   outreachSchema,
+  passwordSchema,
   profileSchema,
   providerEnum,
   splitList,
   type AiPrefsInput,
   type HoursInput,
   type OutreachInput,
+  type PasswordInput,
   type ProfileInput,
 } from "@/lib/validation/settings";
 
@@ -25,6 +28,16 @@ export type ActionResult = { ok: true; message?: string } | { ok: false; error: 
 
 function firstIssue(error: { issues: { message: string }[] }) {
   return { ok: false as const, error: error.issues[0]?.message ?? "Invalid input" };
+}
+
+export async function changePassword(input: PasswordInput): Promise<ActionResult> {
+  const userId = await requireUserId();
+  const parsed = passwordSchema.safeParse(input);
+  if (!parsed.success) return firstIssue(parsed.error);
+  const user = await prisma.user.findUniqueOrThrow({ where: { id: userId }, select: { passwordHash: true } });
+  if (!(await bcrypt.compare(parsed.data.current, user.passwordHash))) return { ok: false, error: "Current password is wrong" };
+  await prisma.user.update({ where: { id: userId }, data: { passwordHash: await bcrypt.hash(parsed.data.password, 12) } });
+  return { ok: true, message: "Password changed" };
 }
 
 export async function saveProfile(input: ProfileInput): Promise<ActionResult> {

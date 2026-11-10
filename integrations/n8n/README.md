@@ -48,9 +48,9 @@ docker compose exec n8n n8n import:workflow --separate --input=/workflows
 | File | What it does | Trigger |
 |---|---|---|
 | `01-find-leads-openstreetmap.json` | Searches **OpenStreetMap** (free, legal open data) for a business category in a city — e.g. dentists in Lahore — keeps those with a website, and adds them to LeadFlow (duplicates skipped, tagged `osm`). Edit the **Search settings** node: `CITY`, `CATEGORY`, `LIMIT`. Set `ONLY_WITH_WEBSITE = false` to also add businesses that have only a phone, email or Facebook/Instagram page: they get a *"No website listed"* signal and a web need, so they score as website prospects. Businesses with no way to reach them are skipped. | Manual, or every Monday 09:00 when activated |
-| `02-new-lead-enrich-and-audit.json` | When LeadFlow adds a lead, visits the lead's **own website** (homepage + /contact) to find a public business email, saves it, then runs LeadFlow's **free website audit** so the lead gets a problem list and score automatically. LeadFlow's own worker now quick-audits new leads anyway (Settings → Outreach → Auto-audit), so the audit step here is optional; the email lookup is still useful. | LeadFlow webhook (`lead.created`) |
+| `02-new-lead-enrich-and-audit.json` | Needs `LEADFLOW_WEBHOOK_SECRET` (see below). When LeadFlow adds a lead, visits the lead's **own website** (homepage + /contact) to find a public business email, saves it, then runs LeadFlow's **free website audit** so the lead gets a problem list and score automatically. LeadFlow's own worker now quick-audits new leads anyway (Settings → Outreach → Auto-audit), so the audit step here is optional; the email lookup is still useful. | LeadFlow webhook (`lead.created`) |
 | `03-import-email-replies-imap.json` | Reads new messages in your inbox (**read-only** IMAP; nothing is marked read or sent). Replies from known leads are logged in LeadFlow, their sequence pauses, and (with an AI key) the reply is classified with a suggested answer waiting on Today. Others are ignored. | IMAP (needs an IMAP credential) |
-| `04-bookings-to-meetings.json` | Cal.com / Calendly booking webhook → logs the meeting on the lead (creates the lead if new), moves it to Call Booked, pauses its sequence. You get a reminder 30 min before. | Webhook `/webhook/booking` |
+| `04-bookings-to-meetings.json` | Needs `BOOKING_WEBHOOK_TOKEN` (see below). Cal.com / Calendly booking webhook → logs the meeting on the lead (creates the lead if new), moves it to Call Booked, pauses its sequence. You get a reminder 30 min before. | Webhook `/webhook/booking` |
 | `05-find-companies-hiring-hn.json` | Reads this month's **"Ask HN: Who is hiring?"** thread through Hacker News' official search API (free, no key). It keeps companies hiring for a role you offer (React / Flutter / DevOps / QA / ML / designer / SEO …), takes their own website (job boards and ATS links are ignored; a company email domain is the fallback), and adds them with a buying signal like *"Hiring: android developer (HN Who is hiring, October 2026)"* and the matching service need. The score counts both. Edit **Search settings**: `SERVICES`, `LOCATION_REGEX` (e.g. `remote`), `LIMIT`. Tested on the October 2026 thread: 73 of 261 posts matched. | Manual, or monthly on the 2nd at 10:00 |
 | `06-find-startups-show-hn.json` | Finds new products launched on **Show HN** in the last `DAYS` with at least `MIN_POINTS` upvotes and their own website (code hosts, app stores and free `*.vercel.app`-style subdomains skipped; "I built…" hobby posts skipped by default). Adds them with a *"Launched on Show HN"* buying signal, tagged `show-hn`. Early-stage teams often need web, mobile, QA, design or marketing help. | Manual, or every Monday 10:00 |
 | `07-find-startups-yc.json` | Downloads the open **YC company directory** ([yc-oss/api](https://github.com/yc-oss/api): a free, daily-updated copy of Y Combinator's public startup list, no key) and adds active startups from recent batches that are hiring, with their own website and a *"YC Fall 2026 startup, hiring now, team of 5"* buying signal, tagged `yc`. Funded, small teams that often buy web, mobile, design, QA or marketing work. Edit **Search settings**: `MAX_AGE_MONTHS` (12), `HIRING_ONLY`, `MAX_TEAM` (50), `INDUSTRIES` (e.g. `['B2B','Fintech']`), `REGION_REGEX` (e.g. `europe`), `LIMIT`. Tested on the 31 Oct 2026 data: 246 startups match the defaults (24 in Europe, 131 B2B). | Manual, or every Monday 10:30 |
@@ -62,8 +62,16 @@ docker compose exec n8n n8n import:workflow --separate --input=/workflows
 2. LeadFlow → **Settings → Integrations** → webhook URL `http://localhost:5678/webhook/leadflow`,
    tick `lead.created` (and anything else you want), **Save webhook**, then **Send test event**.
    - LeadFlow in Docker? Use `http://n8n:5678/webhook/leadflow` instead.
-3. Copy the signing secret shown once if you want to verify `X-LeadFlow-Signature`
-   (`sha256=` + HMAC-SHA256 of the raw body).
+3. **Required:** copy the signing secret shown once into the repo-root `.env` as
+   `LEADFLOW_WEBHOOK_SECRET=…` and restart n8n (`docker compose up -d n8n`). Workflow 02 checks
+   `X-LeadFlow-Signature` (`sha256=` + HMAC-SHA256 of the body) and ignores anything not signed with it,
+   so nobody who finds the webhook URL can feed it fake leads. Missed the secret? **Rotate secret**
+   in Settings → Integrations shows a new one.
+
+Workflow 02 only reads public websites: it refuses hosts that resolve to private or internal addresses
+(localhost, Docker service names, 10.x, 192.168.x, cloud metadata) and doesn't follow redirects, because
+lead websites come from public sources anyone can edit. It needs `NODE_FUNCTION_ALLOW_BUILTIN=crypto,dns`,
+which `docker-compose.yml` already sets.
 
 One webhook URL receives every event you tick; each workflow filters for the events it handles
 (look at the first Code node). Add your own workflows on the same webhook — e.g. post `lead.won` to
@@ -77,9 +85,16 @@ reads mail — LeadFlow still never sends anything.
 
 ### Workflow 04 (bookings)
 
-Activate it, then add `http://<your-host>:5678/webhook/booking` as a webhook in Cal.com
-(event `BOOKING_CREATED`) or Calendly (`invitee.created`). Cal.com/Calendly must be able to reach your
-n8n — fine on a VPS; on your PC use a tunnel or keep using manual logging.
+1. Pick a long random token and put it in `.env` as `BOOKING_WEBHOOK_TOKEN=…`
+   (`node -e "console.log(require('crypto').randomBytes(24).toString('hex'))"`), then
+   `docker compose up -d n8n`.
+2. Activate the workflow, then add `http://<your-host>:5678/webhook/booking?token=<BOOKING_WEBHOOK_TOKEN>`
+   as a webhook in Cal.com (event `BOOKING_CREATED`) or Calendly (`invitee.created`).
+
+Bookings without the right `token` are ignored: once n8n is reachable from the internet, anyone could
+otherwise post fake bookings and create leads. Cal.com/Calendly must be able to reach your n8n — fine on
+a VPS; on your PC use a tunnel or keep using manual logging. Exposing n8n also exposes workflow 02's
+webhook, which is why that one checks LeadFlow's signature.
 
 ## API reference
 

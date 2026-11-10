@@ -30,14 +30,26 @@ export async function runBackup(): Promise<{ file: string; bytes: number; remove
   const url = process.env.DATABASE_URL;
   if (!url) throw new Error("DATABASE_URL is not set");
   const dir = backupDir();
-  await mkdir(dir, { recursive: true });
+  // Dumps hold every lead's contact details: keep them readable by this user only (no effect on Windows).
+  await mkdir(dir, { recursive: true, mode: 0o700 });
   const stamp = new Date().toISOString().replace(/[:T]/g, "-").slice(0, 16);
   const file = path.join(dir, `${PREFIX}${stamp}.sql.gz`);
 
   const db = new URL(url.split("?")[0]);
   const args = ["--no-owner", "--no-privileges", "--clean", "--if-exists"];
+  // The password goes through PGPASSWORD, not the command line, so it never shows up in `ps`.
   const child = hasPgDump()
-    ? spawn("pg_dump", [...args, url.split("?")[0]], { stdio: ["ignore", "pipe", "pipe"] })
+    ? spawn(
+        "pg_dump",
+        [
+          ...args,
+          "-h", db.hostname,
+          "-p", db.port || "5432",
+          "-U", decodeURIComponent(db.username),
+          decodeURIComponent(db.pathname.slice(1)),
+        ],
+        { stdio: ["ignore", "pipe", "pipe"], env: { ...process.env, PGPASSWORD: decodeURIComponent(db.password) } },
+      )
     : spawn(
         "docker",
         ["compose", "exec", "-T", "postgres", "pg_dump", ...args, "-U", decodeURIComponent(db.username), decodeURIComponent(db.pathname.slice(1))],
@@ -50,7 +62,7 @@ export async function runBackup(): Promise<{ file: string; bytes: number; remove
     child.on("error", reject);
     child.on("close", (code) => resolve(code ?? 1));
   });
-  await pipeline(child.stdout, createGzip(), createWriteStream(file));
+  await pipeline(child.stdout, createGzip(), createWriteStream(file, { mode: 0o600 }));
   const code = await exited;
   if (code !== 0) {
     await rm(file, { force: true });

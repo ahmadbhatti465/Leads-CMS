@@ -4,8 +4,9 @@
  *  - outgoing webhooks, signed with HMAC-SHA256, when things happen in LeadFlow.
  * Plain module (no Next.js APIs) so the worker can emit events too.
  */
+import { AsyncLocalStorage } from "node:async_hooks";
 import { createHash, createHmac, randomBytes, timingSafeEqual } from "node:crypto";
-import { prisma } from "@leadflow/db";
+import { prisma, type Prisma } from "@leadflow/db";
 import { decryptSecret } from "@/lib/crypto";
 
 export const WEBHOOK_EVENTS = {
@@ -70,9 +71,30 @@ export async function emitEvent(userId: string, event: WebhookEvent, data: Recor
   }
 }
 
-/** Non-blocking variant for use inside user actions. */
+type PendingEvent = [userId: string, event: WebhookEvent, data: Record<string, unknown>];
+const pendingEvents = new AsyncLocalStorage<PendingEvent[]>();
+
+/**
+ * Runs `work` and sends the webhook events it raised only after it succeeds. Inside a database
+ * transaction this means after the commit, so n8n never hears about a change that was rolled back.
+ */
+export async function withDeferredEvents<T>(work: () => Promise<T>, send: (...e: PendingEvent) => unknown = emitEvent): Promise<T> {
+  const queue: PendingEvent[] = [];
+  const result = await pendingEvents.run(queue, work);
+  for (const e of queue) void send(...e);
+  return result;
+}
+
+/** prisma.$transaction(fn) that holds back webhook events until the commit. */
+export function transaction<T>(fn: (tx: Prisma.TransactionClient) => Promise<T>, options?: { timeout?: number }) {
+  return withDeferredEvents(() => prisma.$transaction(fn, options));
+}
+
+/** Non-blocking variant for use inside user actions (deferred while inside `transaction`). */
 export function emitSoon(userId: string, event: WebhookEvent, data: Record<string, unknown>) {
-  void emitEvent(userId, event, data);
+  const queue = pendingEvents.getStore();
+  if (queue) queue.push([userId, event, data]);
+  else void emitEvent(userId, event, data);
 }
 
 /** Compact lead shape used in webhook payloads and API responses. */

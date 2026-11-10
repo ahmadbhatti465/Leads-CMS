@@ -127,6 +127,8 @@ class LangChainRunner:
         settings = get_settings()
 
         for cfg in providers:
+            # Tokens of an answer we couldn't use are still billed, so they're logged with the failure.
+            tin = tout = 0
             try:
                 llm = get_llm(cfg.provider, cfg.model, temperature, cfg.api_key.get_secret_value())
                 method = "function_calling" if cfg.provider == "OPENAI" else None
@@ -158,7 +160,18 @@ class LangChainRunner:
                     else explain_error(cfg.provider, exc)
                 )
                 log.warning("LLM call failed agent=%s provider=%s model=%s: %s", agent, cfg.provider, cfg.model, exc)
-                usage.append(UsageEntry(agent=agent, provider=cfg.provider, model=cfg.model, ok=False, error=message))
+                usage.append(
+                    UsageEntry(
+                        agent=agent,
+                        provider=cfg.provider,
+                        model=cfg.model,
+                        input_tokens=tin,
+                        output_tokens=tout,
+                        cost_usd=estimate_cost(cfg.model, tin, tout),
+                        ok=False,
+                        error=message,
+                    )
+                )
                 errors.append(message)
 
         raise AgentFailed(" / ".join(dict.fromkeys(errors)), usage)

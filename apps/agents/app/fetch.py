@@ -9,6 +9,7 @@ import time
 from dataclasses import dataclass, field
 from urllib.parse import urljoin, urlparse
 
+import httpcore
 import httpx
 
 from .config import get_settings
@@ -42,6 +43,30 @@ async def _resolve(host: str) -> list[str]:
     return [info[4][0] for info in infos]
 
 
+def _is_blocked(addr: str) -> bool:
+    ip = ipaddress.ip_address(addr.split("%")[0])
+    return (
+        ip.is_private
+        or ip.is_loopback
+        or ip.is_link_local
+        or ip.is_reserved
+        or ip.is_multicast
+        or ip.is_unspecified
+        or (ip.version == 4 and ip in ipaddress.ip_network("100.64.0.0/10"))  # carrier-grade NAT
+    )
+
+
+async def public_addresses(host: str) -> list[str]:
+    """Resolves a host and returns its addresses, or raises if any of them is private."""
+    try:
+        addresses = await _resolve(host)
+    except OSError as exc:
+        raise AgentError(f"Couldn't find the website {host} (DNS lookup failed).", 422) from exc
+    if not addresses or any(_is_blocked(a) for a in addresses):
+        raise AgentError("That address points to a private network, which LeadFlow won't fetch.", 400)
+    return addresses
+
+
 async def assert_public_url(url: str) -> None:
     """Rejects URLs that point at localhost or private networks, unless explicitly allowed."""
     parsed = urlparse(url)
@@ -49,14 +74,36 @@ async def assert_public_url(url: str) -> None:
         raise AgentError(f"Not a valid web address: {url}", 400)
     if get_settings().allow_private_urls:
         return
-    try:
-        addresses = await _resolve(parsed.hostname)
-    except OSError as exc:
-        raise AgentError(f"Couldn't find the website {parsed.hostname} (DNS lookup failed).", 422) from exc
-    for addr in addresses:
-        ip = ipaddress.ip_address(addr.split("%")[0])
-        if ip.is_private or ip.is_loopback or ip.is_link_local or ip.is_reserved or ip.is_multicast or ip.is_unspecified:
-            raise AgentError("That address points to a private network, which LeadFlow won't fetch.", 400)
+    await public_addresses(parsed.hostname)
+
+
+class _PinnedBackend(httpcore.AsyncNetworkBackend):
+    """Connects to the address that passed the private-network check, so a DNS answer that changes
+    between the check and the connection (DNS rebinding) can't redirect us to an internal host.
+    TLS still verifies the certificate against the original hostname."""
+
+    def __init__(self) -> None:
+        self._inner = httpcore.AnyIOBackend()
+
+    async def connect_tcp(self, host, port, timeout=None, local_address=None, socket_options=None):  # noqa: ANN001
+        addresses = await public_addresses(host)
+        return await self._inner.connect_tcp(
+            addresses[0], port, timeout=timeout, local_address=local_address, socket_options=socket_options
+        )
+
+    async def connect_unix_socket(self, path, timeout=None, socket_options=None):  # noqa: ANN001
+        raise AgentError("Unix sockets are not allowed.", 400)
+
+    async def sleep(self, seconds: float) -> None:
+        await self._inner.sleep(seconds)
+
+
+def _transport() -> httpx.AsyncHTTPTransport:
+    transport = httpx.AsyncHTTPTransport()
+    if not get_settings().allow_private_urls:
+        # httpx doesn't take a network backend directly; its connection pool does.
+        transport._pool._network_backend = _PinnedBackend()  # noqa: SLF001
+    return transport
 
 
 def client(timeout: float = 20) -> httpx.AsyncClient:
@@ -65,6 +112,7 @@ def client(timeout: float = 20) -> httpx.AsyncClient:
         headers={"User-Agent": USER_AGENT, "Accept-Language": "en;q=0.9,*;q=0.5"},
         timeout=httpx.Timeout(timeout, connect=10),
         follow_redirects=False,
+        transport=_transport(),
     )
 
 

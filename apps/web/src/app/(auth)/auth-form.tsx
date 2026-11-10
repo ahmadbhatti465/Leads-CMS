@@ -22,13 +22,16 @@ const FIELDS: Record<"login" | "setup", Field[]> = {
   ],
 };
 
-export function AuthForm({ mode, callbackUrl }: { mode: "login" | "setup"; callbackUrl?: string }) {
+const SETUP_TOKEN_FIELD: Field = { name: "setupToken", label: "Setup token (SETUP_TOKEN from your .env)", type: "password", autoComplete: "off" };
+
+export function AuthForm({ mode, callbackUrl, needsSetupToken = false }: { mode: "login" | "setup"; callbackUrl?: string; needsSetupToken?: boolean }) {
   const [state, action, pending] = useActionState(mode === "login" ? login : setupOwner, undefined);
+  const fields = needsSetupToken && mode === "setup" ? [SETUP_TOKEN_FIELD, ...FIELDS.setup] : FIELDS[mode];
 
   return (
     <form action={action} className="grid gap-4">
       {callbackUrl && <input type="hidden" name="callbackUrl" value={callbackUrl} />}
-      {FIELDS[mode].map((f) => (
+      {fields.map((f) => (
         <div key={f.name} className="grid gap-2">
           <Label htmlFor={f.name}>{f.label}</Label>
           <Input id={f.name} name={f.name} type={f.type ?? "text"} autoComplete={f.autoComplete} required />

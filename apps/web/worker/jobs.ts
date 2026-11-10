@@ -12,6 +12,8 @@ import { zonedParts } from "@/lib/sequences/schedule";
 import { emitEvent } from "@/lib/integrations";
 
 const MINUTE = 60_000;
+// Tasks of soft-deleted leads (reminders without a lead are kept).
+const NOT_DELETED = { OR: [{ leadId: null }, { lead: { deletedAt: null } }] };
 
 export { buildDigest };
 
@@ -28,7 +30,7 @@ export async function aiDraft(taskId: string) {
 /** Every minute: wake snoozed tasks, meeting reminders, "tasks due" alerts, morning digests. */
 export async function minuteTick(now = new Date()) {
   // Snoozed tasks whose time has come are open again.
-  await prisma.task.updateMany({ where: { status: "SNOOZED", dueAt: { lte: now } }, data: { status: "OPEN", notifiedAt: null } });
+  await prisma.task.updateMany({ where: { status: "SNOOZED", dueAt: { lte: now }, ...NOT_DELETED }, data: { status: "OPEN", notifiedAt: null } });
 
   await meetingReminders(now);
   await dueTaskAlerts(now);
@@ -54,7 +56,7 @@ async function meetingReminders(now: Date) {
 
 async function dueTaskAlerts(now: Date) {
   const due = await prisma.task.findMany({
-    where: { status: "OPEN", dueAt: { lte: now }, notifiedAt: null },
+    where: { status: "OPEN", dueAt: { lte: now }, notifiedAt: null, ...NOT_DELETED },
     include: { lead: { select: { name: true } } },
     orderBy: { dueAt: "asc" },
   });
@@ -62,7 +64,7 @@ async function dueTaskAlerts(now: Date) {
   for (const t of due) byUser.set(t.userId, [...(byUser.get(t.userId) ?? []), t]);
 
   for (const [userId, tasks] of byUser) {
-    const overdue = await prisma.task.count({ where: { userId, status: "OPEN", dueAt: { lt: new Date(now.getTime() - 24 * 60 * MINUTE) } } });
+    const overdue = await prisma.task.count({ where: { userId, status: "OPEN", dueAt: { lt: new Date(now.getTime() - 24 * 60 * MINUTE) }, ...NOT_DELETED } });
     const names = tasks.slice(0, 4).map((t) => `• ${t.title.split(" · ")[0]} — ${t.lead?.name ?? "reminder"}`);
     await notify(userId, {
       type: "followup_due",

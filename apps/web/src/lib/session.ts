@@ -17,10 +17,13 @@ export const requireUserId = cache(async (): Promise<string> => {
 });
 
 /** Same as requireUserId but returns null instead of redirecting (for route handlers). */
-export async function getUserId(): Promise<string | null> {
+export const getUserId = cache(async (): Promise<string | null> => {
   const session = await auth();
-  return session?.user?.id ?? null;
-}
+  const id = session?.user?.id;
+  if (!id) return null;
+  const exists = await prisma.user.findUnique({ where: { id }, select: { id: true } });
+  return exists ? id : null;
+});
 
 /** Loads the user's settings row, creating it with defaults on first access. */
 export const getSettings = cache(loadSettings);

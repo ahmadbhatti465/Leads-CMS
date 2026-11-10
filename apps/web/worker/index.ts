@@ -51,7 +51,12 @@ async function handle(job: Job) {
       try {
         const { checked, failed, deep } = await triageTick();
         for (const d of deep) {
-          await auditQueue.add("deep-audit", d, { jobId: `deep-audit-${d.leadId}`, attempts: 1, removeOnComplete: 500, removeOnFail: 500 });
+          // The fixed job id stops a lead being queued twice while it waits, but BullMQ also ignores the
+          // id while a finished job keeps it, so clear an old finished/failed run first.
+          const jobId = `deep-audit-${d.leadId}`;
+          const old = await auditQueue.getJob(jobId);
+          if (old && ((await old.isCompleted()) || (await old.isFailed()))) await old.remove();
+          await auditQueue.add("deep-audit", d, { jobId, attempts: 1, removeOnComplete: 500, removeOnFail: 500 });
         }
         return { checked, failed, deepQueued: deep.length };
       } finally {

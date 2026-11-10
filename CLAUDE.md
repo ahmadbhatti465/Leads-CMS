@@ -56,7 +56,9 @@ a non-TTY shell). Agents: `npm run agents:test`; lint Python with `apps/agents/.
   (both take a Prisma transaction; `changeStage` also emits the stage/won webhook events). After data
   that affects the score changes, call `rescoreSoon(leadIds)` from `src/lib/rescore.ts`.
 - New webhook-worthy moments: call `emitSoon(userId, "<event>", data)` from `src/lib/integrations.ts`
-  and add the event to `WEBHOOK_EVENTS`.
+  and add the event to `WEBHOOK_EVENTS`. Interactive transactions that emit (directly or via
+  `changeStage` / `advanceStageTo`) use `transaction(fn)` from the same file, not
+  `prisma.$transaction(fn)`, so events go out only after the commit.
 - New integration endpoints: `src/app/api/integrations/<name>/route.ts` using
   `integrationRoute(schema, handler)` from `src/lib/integration-api.ts`; document them in
   `integrations/n8n/README.md`.
