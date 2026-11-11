@@ -201,7 +201,7 @@ export default async function AnalyticsPage({ searchParams }: PageProps<"/analyt
             </CardHeader>
             <CardContent>
               {aiMonths.length ? (
-                <SimpleBars name="Cost" data={aiMonths} format={(v) => `$${v.toFixed(2)}`} />
+                <SimpleBars name="Cost" data={aiMonths} format="usd" />
               ) : (
                 <p className="py-10 text-center text-sm text-muted-foreground">No AI usage yet.</p>
               )}

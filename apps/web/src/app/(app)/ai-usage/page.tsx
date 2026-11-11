@@ -99,7 +99,7 @@ export default async function AiUsagePage() {
             </CardHeader>
             <CardContent>
               {daily.length ? (
-                <SimpleBars name="Cost" data={daily.map((d) => ({ label: d.day, value: Math.round(d.cost * 10000) / 10000 }))} format={(v) => `$${v.toFixed(2)}`} />
+                <SimpleBars name="Cost" data={daily.map((d) => ({ label: d.day, value: Math.round(d.cost * 10000) / 10000 }))} format="usd" />
               ) : (
                 <p className="py-10 text-center text-sm text-muted-foreground">No AI calls this month.</p>
               )}

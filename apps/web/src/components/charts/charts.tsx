@@ -7,6 +7,12 @@ export const SERIES = ["var(--series-1)", "var(--series-2)", "var(--series-3)", 
 
 const AXIS = { fontSize: 11, fill: "var(--muted-foreground)" };
 
+/** Named formats, because server pages can't pass functions to this client component. */
+export type ValueFormat = "usd";
+const FORMATTERS: Record<ValueFormat, (v: number) => string> = {
+  usd: (v) => `$${v.toFixed(2)}`,
+};
+
 type TooltipItem = { dataKey?: string | number; name?: string; value?: number | string; color?: string };
 
 /** Recharts injects active/payload/label at runtime when used as `content`. */
@@ -19,8 +25,9 @@ function ChartTooltip({
   active?: boolean;
   payload?: TooltipItem[];
   label?: string | number;
-  format?: (v: number) => string;
+  format?: ValueFormat;
 }) {
+  const fmt = format ? FORMATTERS[format] : undefined;
   if (!active || !payload?.length) return null;
   return (
     <div className="rounded-md border bg-popover px-2.5 py-1.5 text-xs shadow-md">
@@ -29,7 +36,7 @@ function ChartTooltip({
         <p key={String(p.dataKey)} className="flex items-center gap-1.5 text-muted-foreground">
           <span className="size-2 rounded-sm" style={{ backgroundColor: p.color }} />
           {payload.length > 1 && <span>{p.name}:</span>}
-          <span className="font-medium text-foreground tabular-nums">{format ? format(Number(p.value)) : p.value}</span>
+          <span className="font-medium text-foreground tabular-nums">{fmt ? fmt(Number(p.value)) : p.value}</span>
         </p>
       ))}
     </div>
@@ -60,22 +67,23 @@ export function SimpleBars({
   data: { label: string; value: number }[];
   horizontal?: boolean;
   height?: number;
-  format?: (v: number) => string;
+  format?: ValueFormat;
   name: string;
 }) {
+  const fmt = format ? FORMATTERS[format] : undefined;
   return (
     <ResponsiveContainer width="100%" height={height}>
       <BarChart data={data} layout={horizontal ? "vertical" : "horizontal"} margin={{ top: 4, right: 12, bottom: 0, left: horizontal ? 8 : -12 }} barCategoryGap={horizontal ? 6 : "25%"}>
         <CartesianGrid stroke="var(--chart-grid)" vertical={horizontal} horizontal={!horizontal} />
         {horizontal ? (
           <>
-            <XAxis type="number" tick={AXIS} axisLine={false} tickLine={false} allowDecimals={false} tickFormatter={format} />
+            <XAxis type="number" tick={AXIS} axisLine={false} tickLine={false} allowDecimals={!!format} tickFormatter={fmt} />
             <YAxis type="category" dataKey="label" tick={AXIS} axisLine={false} tickLine={false} width={96} />
           </>
         ) : (
           <>
             <XAxis dataKey="label" tick={AXIS} axisLine={false} tickLine={false} minTickGap={8} />
-            <YAxis tick={AXIS} axisLine={false} tickLine={false} allowDecimals={false} tickFormatter={format} />
+            <YAxis tick={AXIS} axisLine={false} tickLine={false} allowDecimals={!!format} tickFormatter={fmt} />
           </>
         )}
         <Tooltip cursor={{ fill: "var(--accent)", opacity: 0.5 }} content={<ChartTooltip format={format} />} />
