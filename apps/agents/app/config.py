@@ -5,7 +5,8 @@ from pydantic import Field
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 ROOT = Path(__file__).resolve().parents[1]
-REPO_ROOT = ROOT.parents[1]
+# In the Docker image the app sits at /app with no repo around it; env vars come from compose there.
+REPO_ROOT = ROOT.parents[1] if len(ROOT.parents) > 1 else ROOT
 
 
 class Settings(BaseSettings):

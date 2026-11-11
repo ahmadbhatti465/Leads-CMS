@@ -734,7 +734,7 @@ LangGraph keeps its own checkpoint tables in the separate `langgraph` schema.
 | First-time Python setup | `npm run agents:setup` |
 | Migrations / seed | `npm run db:deploy` · `npm run db:seed` |
 | Checks | `npm run lint` · `npm run typecheck` · `npm test` (Vitest + pytest with fake LLMs — costs nothing) |
-| Full stack in Docker | `docker compose up -d --build` |
+| Full stack in Docker (auto-restarts with Docker) | `docker compose up -d --build` (`npm run up`) · stop `npm run down` · logs `npm run logs` |
 | n8n automation | `docker compose up -d n8n` → http://localhost:5678 (see §16) |
 | VPS with HTTPS | `docker compose -f docker-compose.yml -f docker-compose.prod.yml up -d --build` (set `DOMAIN`) |
 

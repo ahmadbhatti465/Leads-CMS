@@ -22,6 +22,9 @@
     "db:studio": "npm run studio -w @leadflow/db",
     "services:up": "docker compose up -d postgres redis",
     "services:down": "docker compose down",
+    "up": "docker compose up -d --build",
+    "down": "docker compose stop",
+    "logs": "docker compose logs -f --tail=100 web worker agents",
     "agents": "node scripts/agents.mjs dev",
     "agents:setup": "node scripts/agents.mjs setup",
     "agents:test": "node scripts/agents.mjs test"

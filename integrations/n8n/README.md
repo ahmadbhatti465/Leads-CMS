@@ -27,8 +27,8 @@ routers fail to resolve the lead-source APIs (*"getaddrinfo ENOTFOUND hn.algolia
 2. Put it in the repo-root `.env`:
    ```
    LEADFLOW_TOKEN=lf_…
-   LEADFLOW_API=http://host.docker.internal:3000/api/integrations   # LeadFlow via `npm run dev`
-   # LEADFLOW_API=http://web:3000/api/integrations                  # LeadFlow running in Docker
+   LEADFLOW_API=http://web:3000/api/integrations                  # LeadFlow running in Docker (default)
+   # LEADFLOW_API=http://host.docker.internal:3000/api/integrations # LeadFlow via `npm run dev`
    ```
 3. Restart n8n so it picks them up: `docker compose up -d n8n`.
 

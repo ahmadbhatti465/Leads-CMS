@@ -1,6 +1,6 @@
 # LeadFlow — everything self-hosted.
 #   Dev (run web/agents on your machine):  docker compose up -d postgres redis
-#   Full stack:                             docker compose up -d --build
+#   Full stack (everything in Docker):      docker compose up -d --build   (or: npm run up)
 name: leadflow
 
 x-app-env: &app-env
@@ -130,7 +130,7 @@ services:
       N8N_PERSONALIZATION_ENABLED: "false"
       # The bundled LeadFlow workflows read these with {{ $env.LEADFLOW_API }} / {{ $env.LEADFLOW_TOKEN }}.
       N8N_BLOCK_ENV_ACCESS_IN_NODE: "false"
-      LEADFLOW_API: ${LEADFLOW_API:-http://host.docker.internal:3000/api/integrations}
+      LEADFLOW_API: ${LEADFLOW_API:-http://web:3000/api/integrations}
       LEADFLOW_TOKEN: ${LEADFLOW_TOKEN:-}
       # Webhook checks in the bundled workflows: 02 verifies LeadFlow's HMAC signature with
       # LEADFLOW_WEBHOOK_SECRET; 04 only accepts bookings whose URL carries ?token=BOOKING_WEBHOOK_TOKEN.

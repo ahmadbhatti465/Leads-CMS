@@ -245,6 +245,13 @@ services and can pay. Done in this order:
 
 ## Current status (2026-11-11)
 
+**Everything in Docker (11 Nov):** `docker compose up -d --build` (`npm run up`) runs the whole stack
+(Postgres, Redis, web, worker, agents, n8n); `restart: unless-stopped` brings it back whenever Docker
+Desktop starts. Fixed the agents container crashing on start (`config.py` assumed a repo around
+`/app`). n8n now defaults to `LEADFLOW_API=http://web:3000/api/integrations`; the app's webhook URL
+inside Docker is `http://n8n:5678/webhook/leadflow`. Checked: all six containers up, agents `/health`
+ok (db + Lighthouse), web ↔ agents ↔ n8n reachable.
+
 **Security audit (11 Nov):** every finding above fixed except backup encryption. Checks: typecheck,
 lint, 85 Vitest tests, 36 pytest tests, ruff, production build — all green. The n8n webhook checks were
 tested inside the running n8n (signed/forged events, private hosts, booking token).

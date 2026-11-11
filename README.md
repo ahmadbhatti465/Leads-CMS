@@ -69,11 +69,18 @@ Edit `.env` and fill in the blanks:
 > ⚠️ Keep `ENCRYPTION_KEY` safe. If it changes, saved API keys can't be decrypted (you'd re-enter them).
 
 ```bash
-docker compose up -d --build
+docker compose up -d --build     # or: npm run up
 ```
 
+This starts everything: Postgres, Redis, the web app, the worker, the AI service and n8n.
 Open <http://localhost:3000>, create your owner account, and you're in. The first build takes a while
 (it installs Chromium for Lighthouse). Migrations run automatically when the web container starts.
+
+Every container has `restart: unless-stopped`, so after this first run the whole stack comes back by
+itself whenever Docker Desktop starts (turn on *Settings → General → Start Docker Desktop when you
+sign in* and it starts with Windows). `npm run down` stops it, `npm run logs` follows the logs, and
+`npm run up` again after pulling code rebuilds. Inside Docker, set the n8n webhook URL in
+**Settings → Integrations** to `http://n8n:5678/webhook/leadflow` (not `localhost`).
 
 Load the 20 sample leads (optional):
 
