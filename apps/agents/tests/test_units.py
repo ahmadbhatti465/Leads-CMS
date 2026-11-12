@@ -270,3 +270,12 @@ def test_social_rules_and_health():
     yt = rule_issues("youtube", SocialMetrics(followers=10_000, avg_views=200, has_contact_button=False), today)
     assert [p.title for p in yt] == ["Videos get few views"]
     assert health([]) == 100 and health(rule_issues("x", SocialMetrics(posts=0, profile_complete=False), today)) == 63
+
+
+def test_opencode_uses_zen_gateway_and_explains_free_limit():
+    from app.llm import OPENCODE_BASE_URL, explain_error, get_llm
+
+    llm = get_llm("OPENCODE", "big-pickle", 0.3, "sk-test")
+    assert str(llm.openai_api_base) == OPENCODE_BASE_URL
+    assert "free quota" in explain_error("OPENCODE", Exception("FreeUsageLimitError: subscribe to OpenCode Go"))
+    assert "billing details" in explain_error("OPENCODE", Exception("Error code: 403 - This API key can't call models"))

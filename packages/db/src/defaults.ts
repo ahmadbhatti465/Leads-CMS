@@ -19,6 +19,7 @@ export const DEFAULT_MODELS = {
   OPENAI: "gpt-5.5",
   GEMINI: "gemini-3.1-flash-lite",
   ANTHROPIC: "claude-sonnet-5-5",
+  OPENCODE: "big-pickle",
 } as const;
 
 export const AGENT_NAMES = [

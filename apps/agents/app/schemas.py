@@ -9,7 +9,7 @@ from typing import Literal
 
 from pydantic import BaseModel, Field, SecretStr
 
-Provider = Literal["OPENAI", "GEMINI", "ANTHROPIC"]
+Provider = Literal["OPENAI", "GEMINI", "ANTHROPIC", "OPENCODE"]
 Tone = Literal["friendly", "professional", "direct"]
 Language = Literal["en", "ur", "roman_ur"]
 

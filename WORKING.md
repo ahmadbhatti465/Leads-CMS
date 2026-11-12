@@ -307,7 +307,10 @@ START ─┬─ research ──────────────────�
 
 `apps/agents/app/llm.py`:
 - `get_llm(provider, model, temperature, api_key)` builds a LangChain chat model for OpenAI
-  (`langchain-openai`), Gemini (`langchain-google-genai`) or Claude (`langchain-anthropic`).
+  (`langchain-openai`), Gemini (`langchain-google-genai`), Claude (`langchain-anthropic`) or
+  OpenCode Zen (`ChatOpenAI` pointed at `https://opencode.ai/inference/openai/v1`; bare model ids like
+  `big-pickle`, structured output via tool calling). The web app tests an OpenCode key by listing
+  `/models` with it (401 on a bad key).
 - Every agent asks for **structured output** (a Pydantic model in `schemas.py`), so results are
   always well-formed JSON — never free text that needs parsing.
 - `LangChainRunner.structured()` tries providers **in order**. If one fails (bad key, no credit,

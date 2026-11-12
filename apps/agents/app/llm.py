@@ -20,7 +20,8 @@ from .schemas import ProviderConfig, UsageEntry
 log = logging.getLogger(__name__)
 T = TypeVar("T", bound=BaseModel)
 
-PROVIDER_LABEL = {"OPENAI": "OpenAI", "GEMINI": "Gemini", "ANTHROPIC": "Claude"}
+OPENCODE_BASE_URL = "https://opencode.ai/inference/openai/v1"
+PROVIDER_LABEL = {"OPENAI": "OpenAI", "GEMINI": "Gemini", "ANTHROPIC": "Claude", "OPENCODE": "OpenCode"}
 
 
 class AgentError(Exception):
@@ -52,6 +53,11 @@ def get_llm(provider: str, model: str, temperature: float, api_key: str, timeout
         return ChatAnthropic(
             model=model, api_key=api_key, temperature=temperature, max_tokens=4096, timeout=timeout, max_retries=1
         )
+    if provider == "OPENCODE":
+        from langchain_openai import ChatOpenAI
+
+        # OpenCode Zen is OpenAI-compatible and proxies the same reasoning models, so temperature is left unset too.
+        return ChatOpenAI(model=model, api_key=api_key, base_url=OPENCODE_BASE_URL, timeout=timeout, max_retries=1)
     raise AgentError(f"Unknown provider {provider}", 400)
 
 
@@ -64,6 +70,12 @@ def explain_error(provider: str, exc: BaseException) -> str:
         return f"{name} took too long to answer. Try again."
     if status == 401 or "invalid api key" in text or "api key not valid" in text or "invalid x-api-key" in text or "incorrect api key" in text:
         return f"Your {name} key is invalid. Check Settings → AI providers."
+    if "can't call models" in text or "can’t call models" in text:
+        return f"Your {name} key can't call models yet. In the OpenCode console add billing details (credits), then try again."
+    if "freeusagelimit" in text or "subscribe to opencode" in text:
+        return f"{name}'s free quota is used up for now. Pick a paid OpenCode model, or try again later."
+    if "gousagelimit" in text:
+        return f"Your {name} Go plan's usage limit is reached. Check your plan at opencode.ai."
     if "free tier is not available" in text:
         return f"Google doesn't offer the free {name} tier for this key's project. Enable billing at aistudio.google.com/billing or use another key."
     if "insufficient_quota" in text or "credit balance" in text or "billing" in text or status == 402:
@@ -131,7 +143,7 @@ class LangChainRunner:
             tin = tout = 0
             try:
                 llm = get_llm(cfg.provider, cfg.model, temperature, cfg.api_key.get_secret_value())
-                method = "function_calling" if cfg.provider == "OPENAI" else None
+                method = "function_calling" if cfg.provider in ("OPENAI", "OPENCODE") else None
                 kwargs = {"include_raw": True}
                 if method:
                     kwargs["method"] = method

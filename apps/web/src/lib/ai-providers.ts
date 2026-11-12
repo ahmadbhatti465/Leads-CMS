@@ -20,7 +20,16 @@ export const PROVIDERS: Record<AiProvider, { label: string; keyPrefix: string; d
     docsUrl: "https://docs.anthropic.com/en/docs/about-claude/models",
     keysUrl: "https://console.anthropic.com/settings/keys",
   },
+  OPENCODE: {
+    label: "OpenCode Zen",
+    keyPrefix: "sk-",
+    docsUrl: "https://opencode.ai/docs/zen/",
+    keysUrl: "https://opencode.ai/auth",
+  },
 };
+
+/** OpenCode Zen's OpenAI-compatible gateway; the agents service uses the same base URL. */
+export const OPENCODE_BASE_URL = "https://opencode.ai/inference/openai/v1";
 
 export type TestResult = { ok: boolean; message: string; models: string[] };
 
@@ -39,7 +48,7 @@ export function explainProviderError(provider: AiProvider, status: number, body:
 }
 
 /**
- * Validates a key by listing models (a free call on all three providers) and returns
+ * Validates a key by listing models (a free call on every provider) and returns
  * the chat-capable model ids, so the user can pick current names instead of guessing.
  */
 export async function testProviderKey(provider: AiProvider, apiKey: string): Promise<TestResult> {
@@ -53,6 +62,9 @@ export async function testProviderKey(provider: AiProvider, apiKey: string): Pro
         headers: { "x-goog-api-key": apiKey },
         signal,
       });
+    } else if (provider === "OPENCODE") {
+      // Listing works without a key but returns 401 for a bad one, so this still validates it.
+      res = await fetch(`${OPENCODE_BASE_URL}/models`, { headers: { Authorization: `Bearer ${apiKey}` }, signal });
     } else {
       res = await fetch("https://api.anthropic.com/v1/models?limit=100", {
         headers: { "x-api-key": apiKey, "anthropic-version": "2023-06-01" },
@@ -83,6 +95,8 @@ export async function testProviderKey(provider: AiProvider, apiKey: string): Pro
       if (provider === "OPENAI") {
         // Keep text-generation models; drop embeddings, audio, image, moderation, etc.
         models = models.filter((id) => /^(gpt|o\d|chatgpt)/.test(id) && !/(audio|realtime|tts|transcribe|image|search|embedding)/.test(id));
+      } else if (provider === "OPENCODE") {
+        models = (json.data ?? []).filter((m: { type?: string }) => !m.type || m.type === "chat").map((m: { id: string }) => m.id);
       }
     }
   } catch {

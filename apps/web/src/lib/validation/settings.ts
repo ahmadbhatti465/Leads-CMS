@@ -49,7 +49,7 @@ export const hoursSchema = z
   .refine((d) => d.workEndHour > d.workStartHour, { message: "End must be after start", path: ["workEndHour"] });
 export type HoursInput = z.infer<typeof hoursSchema>;
 
-export const providerEnum = z.enum(["OPENAI", "GEMINI", "ANTHROPIC"]);
+export const providerEnum = z.enum(["OPENAI", "GEMINI", "ANTHROPIC", "OPENCODE"]);
 
 export const apiKeySchema = z.object({
   provider: providerEnum,
@@ -60,7 +60,7 @@ const modelName = z.string().trim().max(120);
 
 export const aiPrefsSchema = z.object({
   defaultProvider: providerEnum,
-  defaultModels: z.object({ OPENAI: modelName, GEMINI: modelName, ANTHROPIC: modelName }),
+  defaultModels: z.object({ OPENAI: modelName, GEMINI: modelName, ANTHROPIC: modelName, OPENCODE: modelName }),
   agentOverrides: z.record(
     z.string(),
     z.object({ provider: z.union([z.literal(""), providerEnum]), model: modelName }),
