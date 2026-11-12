@@ -49,26 +49,103 @@ export function signPayload(secret: string, body: string) {
   return "sha256=" + createHmac("sha256", secret).update(body).digest("hex");
 }
 
+// Retry schedule after a failed attempt (minutes): 1, 5, 30, 2 h, 6 h → 6 attempts over ~8.5 hours.
+const RETRY_DELAYS_MIN = [1, 5, 30, 120, 360];
+const FAILED_KEEP_MS = 7 * 86_400_000;
+
+/** When to try again after `attempts` failed attempts, or null when it's time to give up. */
+export function nextRetryAt(attempts: number, now = new Date()): Date | null {
+  const minutes = RETRY_DELAYS_MIN[attempts - 1];
+  return minutes == null ? null : new Date(now.getTime() + minutes * 60_000);
+}
+
+/** The JSON body of one attempt. `id` stays the same across retries so receivers can drop duplicates. */
+export function webhookBody(d: { id: string; event: string; data: unknown }, attempt: number, now = new Date()) {
+  return JSON.stringify({ id: d.id, event: d.event, sentAt: now.toISOString(), attempt, data: d.data });
+}
+
+type Delivery = { id: string; userId: string; event: string; data: Prisma.JsonValue; attempts: number };
+type DeliveryResult = { ok: boolean; status?: number; error?: string };
+
 /**
- * Sends a webhook to the user's configured URL if they subscribed to this event.
- * Fire-and-forget: never throws and never blocks the action that triggered it for long.
+ * Sends a webhook to the user's configured URL if they subscribed to this event. The event is stored
+ * first (outbox) and sent right away; if n8n is down or answers with an error, the worker retries it
+ * (see retryWebhooks). Never throws.
  */
-export async function emitEvent(userId: string, event: WebhookEvent, data: Record<string, unknown>): Promise<{ ok: boolean; status?: number; error?: string }> {
+export async function emitEvent(userId: string, event: WebhookEvent, data: Record<string, unknown>): Promise<DeliveryResult> {
   try {
-    const s = await prisma.settings.findUnique({
-      where: { userId },
-      select: { webhookUrl: true, webhookSecretEnc: true, webhookEvents: true },
-    });
+    const s = await prisma.settings.findUnique({ where: { userId }, select: { webhookUrl: true, webhookEvents: true } });
     if (!s?.webhookUrl || !s.webhookEvents.includes(event)) return { ok: false, error: "not subscribed" };
-    const body = JSON.stringify({ event, sentAt: new Date().toISOString(), data });
-    const headers: Record<string, string> = { "Content-Type": "application/json", "User-Agent": "LeadFlow-Webhooks/1", "X-LeadFlow-Event": event };
-    if (s.webhookSecretEnc) headers["X-LeadFlow-Signature"] = signPayload(decryptSecret(s.webhookSecretEnc), body);
-    const res = await fetch(s.webhookUrl, { method: "POST", headers, body, signal: AbortSignal.timeout(10_000) });
-    return { ok: res.ok, status: res.status };
+    // nextAttemptAt in the future: the worker leaves it alone while this first attempt is in flight.
+    const delivery = await prisma.webhookDelivery.create({
+      data: { userId, event, data: data as Prisma.InputJsonValue, nextAttemptAt: new Date(Date.now() + 60_000) },
+    });
+    return await deliver(delivery);
   } catch (err) {
     console.error(`[webhook] ${event} failed`, err instanceof Error ? err.message : err);
     return { ok: false, error: err instanceof Error ? err.message : "failed" };
   }
+}
+
+/** One delivery attempt, signed with the current secret. Success deletes the row; failure schedules a retry. */
+async function deliver(d: Delivery): Promise<DeliveryResult> {
+  const s = await prisma.settings.findUnique({ where: { userId: d.userId }, select: { webhookUrl: true, webhookSecretEnc: true } });
+  if (!s?.webhookUrl) {
+    // The webhook was removed in the meantime: nothing to deliver to.
+    await prisma.webhookDelivery.delete({ where: { id: d.id } }).catch(() => {});
+    return { ok: false, error: "no webhook URL" };
+  }
+  const attempt = d.attempts + 1;
+  const body = webhookBody(d, attempt);
+  const headers: Record<string, string> = {
+    "Content-Type": "application/json",
+    "User-Agent": "LeadFlow-Webhooks/1",
+    "X-LeadFlow-Event": d.event,
+    "X-LeadFlow-Delivery": d.id,
+  };
+  if (s.webhookSecretEnc) headers["X-LeadFlow-Signature"] = signPayload(decryptSecret(s.webhookSecretEnc), body);
+
+  let result: DeliveryResult;
+  try {
+    const res = await fetch(s.webhookUrl, { method: "POST", headers, body, signal: AbortSignal.timeout(10_000) });
+    result = res.ok ? { ok: true, status: res.status } : { ok: false, status: res.status, error: `HTTP ${res.status}` };
+  } catch (err) {
+    result = { ok: false, error: err instanceof Error ? err.message : "failed" };
+  }
+
+  if (result.ok) {
+    await prisma.webhookDelivery.delete({ where: { id: d.id } }).catch(() => {});
+  } else {
+    const next = nextRetryAt(attempt);
+    console.error(`[webhook] ${d.event} attempt ${attempt} failed: ${result.error}${next ? "" : " — giving up"}`);
+    await prisma.webhookDelivery
+      .update({
+        where: { id: d.id },
+        data: { attempts: attempt, lastError: (result.error ?? "failed").slice(0, 500), status: next ? "PENDING" : "FAILED", nextAttemptAt: next ?? new Date() },
+      })
+      .catch(() => {});
+  }
+  return result;
+}
+
+/** Worker (every minute): retries due webhook deliveries and forgets failures older than a week. */
+export async function retryWebhooks(now = new Date()) {
+  await prisma.webhookDelivery.deleteMany({ where: { status: "FAILED", updatedAt: { lt: new Date(now.getTime() - FAILED_KEEP_MS) } } });
+  const due = await prisma.webhookDelivery.findMany({
+    where: { status: "PENDING", nextAttemptAt: { lte: now } },
+    orderBy: { nextAttemptAt: "asc" },
+    take: 50,
+  });
+  let sent = 0;
+  for (const d of due) {
+    // Claim the row first so an overlapping run can't send the same attempt twice.
+    const { count } = await prisma.webhookDelivery.updateMany({
+      where: { id: d.id, status: "PENDING", nextAttemptAt: d.nextAttemptAt },
+      data: { nextAttemptAt: new Date(now.getTime() + 10 * 60_000) },
+    });
+    if (count && (await deliver(d)).ok) sent++;
+  }
+  return { due: due.length, sent };
 }
 
 type PendingEvent = [userId: string, event: WebhookEvent, data: Record<string, unknown>];

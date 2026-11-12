@@ -107,8 +107,9 @@ async def youtube_metrics(url: str, api_key: str | None, today: date) -> tuple[S
             return parse_youtube_rss(page.text, today), ["Read from YouTube's public feed (latest 15 videos); subscriber count needs an API key."]
 
         param = {"id": "id", "handle": "forHandle", "username": "forUsername"}[kind]
-        key = quote(api_key)
-        page = await fetch.fetch_page(http, f"{YT_API}/channels?part=snippet,statistics,contentDetails&{param}={quote(value)}&key={key}")
+        # The key goes in a header, never the URL: URLs end up in logs and error messages.
+        auth = {"X-Goog-Api-Key": api_key}
+        page = await fetch.fetch_page(http, f"{YT_API}/channels?part=snippet,statistics,contentDetails&{param}={quote(value)}", headers=auth)
         data = json.loads(page.text or "{}")
         if page.status >= 400:
             message = (data.get("error") or {}).get("message", f"HTTP {page.status}")
@@ -123,12 +124,15 @@ async def youtube_metrics(url: str, api_key: str | None, today: date) -> tuple[S
         dates: list[date] = []
         views: list[int] = []
         if uploads:
-            pl = json.loads((await fetch.fetch_page(http, f"{YT_API}/playlistItems?part=contentDetails&maxResults=15&playlistId={quote(uploads)}&key={key}")).text or "{}")
+            pl = json.loads(
+                (await fetch.fetch_page(http, f"{YT_API}/playlistItems?part=contentDetails&maxResults=15&playlistId={quote(uploads)}", headers=auth)).text
+                or "{}"
+            )
             items = pl.get("items") or []
             dates = [d for d in (_parse_day((i.get("contentDetails") or {}).get("videoPublishedAt")) for i in items) if d]
             ids = ",".join((i.get("contentDetails") or {}).get("videoId", "") for i in items[:10])
             if ids:
-                vids = json.loads((await fetch.fetch_page(http, f"{YT_API}/videos?part=statistics&id={quote(ids, safe=',')}&key={key}")).text or "{}")
+                vids = json.loads((await fetch.fetch_page(http, f"{YT_API}/videos?part=statistics&id={quote(ids, safe=',')}", headers=auth)).text or "{}")
                 views = [int(v["statistics"]["viewCount"]) for v in vids.get("items") or [] if str((v.get("statistics") or {}).get("viewCount", "")).isdigit()]
 
     description = (snippet.get("description") or "").strip()

@@ -25,6 +25,7 @@ import { formatDate, relativeTime } from "@/lib/time";
 import { toastResult } from "@/lib/toast-result";
 import { cn } from "@/lib/utils";
 import { socialMeta } from "./social-icon";
+import { safeHref } from "@/lib/safe-href";
 
 export type TimelineItem = {
   id: string;
@@ -139,9 +140,9 @@ function Entry({ item, timezone }: { item: TimelineItem; timezone: string }) {
             )}
           </div>
         )}
-        {item.url && (
-          <a href={item.url} target="_blank" rel="noreferrer" className="mt-1 inline-flex items-center gap-1 text-xs text-primary hover:underline">
-            {item.url.replace(/^https?:\/\//, "").slice(0, 60)} <ExternalLink className="size-3" />
+        {safeHref(item.url) && (
+          <a href={safeHref(item.url)!} target="_blank" rel="noreferrer" className="mt-1 inline-flex items-center gap-1 text-xs text-primary hover:underline">
+            {item.url!.replace(/^https?:\/\//, "").slice(0, 60)} <ExternalLink className="size-3" />
           </a>
         )}
       </div>

@@ -19,6 +19,7 @@
     "db:migrate": "npm run migrate -w @leadflow/db",
     "db:deploy": "npm run deploy -w @leadflow/db",
     "db:seed": "npm run seed -w @leadflow/db",
+    "db:agents-role": "npm run agents-role -w @leadflow/db",
     "db:studio": "npm run studio -w @leadflow/db",
     "services:up": "docker compose up -d postgres redis",
     "services:down": "docker compose down",

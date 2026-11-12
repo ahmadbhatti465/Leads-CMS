@@ -5,7 +5,7 @@ import { isSameOrigin } from "@/lib/http";
 import { getUserId } from "@/lib/session";
 
 const subscriptionSchema = z.object({
-  endpoint: z.url().max(1000),
+  endpoint: z.url({ protocol: /^https$/ }).max(1000),
   keys: z.object({ p256dh: z.string().max(200), auth: z.string().max(100) }),
 });
 

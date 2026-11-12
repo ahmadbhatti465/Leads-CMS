@@ -12,6 +12,7 @@ import { useAgentTask } from "@/hooks/use-agent-task";
 import { serviceLabel, type Fit, type ServiceNeed } from "@/lib/services";
 import { cn } from "@/lib/utils";
 import { AiBadge, ProgressLog } from "./ai-ui";
+import { safeHref } from "@/lib/safe-href";
 
 type Scores = Partial<Record<"performance" | "seo" | "accessibility" | "best-practices", number | null>>;
 type Lighthouse = {
@@ -186,8 +187,8 @@ function RawChecks({ raw }: { raw: Record<string, unknown> }) {
             ok={null}
             label="Careers page"
             detail={
-              hiring.url ? (
-                <a href={hiring.url} target="_blank" rel="noreferrer" className="hover:underline">
+              safeHref(hiring.url) ? (
+                <a href={safeHref(hiring.url)!} target="_blank" rel="noreferrer" className="hover:underline">
                   {Object.values(hiring.roles ?? {}).flat().join(", ") || "no tech roles found"}
                 </a>
               ) : (
@@ -229,9 +230,13 @@ function RawChecks({ raw }: { raw: Record<string, unknown> }) {
             {links.broken.map((l) => (
               <li key={l.url} className="truncate">
                 <span className="mr-2 text-destructive">{String(l.status)}</span>
-                <a href={l.url} target="_blank" rel="noreferrer" className="hover:underline">
-                  {l.url}
-                </a>
+                {safeHref(l.url) ? (
+                  <a href={safeHref(l.url)!} target="_blank" rel="noreferrer" className="hover:underline">
+                    {l.url}
+                  </a>
+                ) : (
+                  l.url
+                )}
               </li>
             ))}
           </ul>
@@ -261,7 +266,7 @@ function RawChecks({ raw }: { raw: Record<string, unknown> }) {
               ok={s.resolves}
               label={name}
               detail={
-                <a href={s.url} target="_blank" rel="noreferrer" className="hover:underline">
+                <a href={safeHref(s.url) ?? undefined} target="_blank" rel="noreferrer" className="hover:underline">
                   {s.resolves == null ? "(site blocks automated checks)" : s.url}
                 </a>
               }

@@ -2,6 +2,7 @@ import "server-only";
 import { prisma, DEFAULT_MODELS, type AgentName, type AiProvider } from "@leadflow/db";
 import { decryptSecret } from "@/lib/crypto";
 import { loadSettings } from "@/lib/settings";
+import { assertWithinBudget } from "./usage";
 
 export type ProviderPayload = { provider: AiProvider; model: string; api_key: string };
 
@@ -12,6 +13,8 @@ const ORDER: AiProvider[] = ["ANTHROPIC", "OPENAI", "GEMINI"];
  * other provider with a saved key as automatic fallback. Keys are decrypted here, server-side only.
  */
 export async function resolveProviders(userId: string, agent: AgentName): Promise<ProviderPayload[]> {
+  // Every AI call gets its keys here, so this is the one place the budget hard stop is enforced.
+  await assertWithinBudget(userId);
   const [settings, keys] = await Promise.all([
     loadSettings(userId),
     prisma.apiKey.findMany({ where: { userId }, select: { provider: true, ciphertext: true, lastTestOk: true } }),

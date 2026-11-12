@@ -4,6 +4,7 @@ import bcrypt from "bcryptjs";
 import { revalidatePath } from "next/cache";
 import { z } from "zod";
 import { prisma, AGENT_NAMES, type AiProvider } from "@leadflow/db";
+import { signIn } from "@/auth";
 import { encryptSecret, decryptSecret } from "@/lib/crypto";
 import { testProviderKey, PROVIDERS } from "@/lib/ai-providers";
 import { rescoreLeads } from "@/lib/rescore";
@@ -34,10 +35,20 @@ export async function changePassword(input: PasswordInput): Promise<ActionResult
   const userId = await requireUserId();
   const parsed = passwordSchema.safeParse(input);
   if (!parsed.success) return firstIssue(parsed.error);
-  const user = await prisma.user.findUniqueOrThrow({ where: { id: userId }, select: { passwordHash: true } });
+  const user = await prisma.user.findUniqueOrThrow({ where: { id: userId }, select: { email: true, passwordHash: true } });
   if (!(await bcrypt.compare(parsed.data.current, user.passwordHash))) return { ok: false, error: "Current password is wrong" };
-  await prisma.user.update({ where: { id: userId }, data: { passwordHash: await bcrypt.hash(parsed.data.password, 12) } });
-  return { ok: true, message: "Password changed" };
+  // Bumping sessionVersion signs out every other browser (a stolen session stops working too).
+  await prisma.user.update({
+    where: { id: userId },
+    data: { passwordHash: await bcrypt.hash(parsed.data.password, 12), sessionVersion: { increment: 1 } },
+  });
+  // …then give this browser a fresh session so the user stays signed in here.
+  try {
+    await signIn("credentials", { email: user.email, password: parsed.data.password, redirect: false });
+  } catch {
+    return { ok: true, message: "Password changed — please sign in again." };
+  }
+  return { ok: true, message: "Password changed. Other devices have been signed out." };
 }
 
 export async function saveProfile(input: ProfileInput): Promise<ActionResult> {
@@ -153,7 +164,7 @@ export async function saveAiPrefs(input: AiPrefsInput): Promise<ActionResult> {
   const userId = await requireUserId();
   const parsed = aiPrefsSchema.safeParse(input);
   if (!parsed.success) return firstIssue(parsed.error);
-  const { defaultProvider, defaultModels, agentOverrides, monthlyBudgetUsd } = parsed.data;
+  const { defaultProvider, defaultModels, agentOverrides, monthlyBudgetUsd, budgetHardStop } = parsed.data;
 
   // Keep only known agents with an actual override.
   const overrides = Object.fromEntries(
@@ -170,6 +181,7 @@ export async function saveAiPrefs(input: AiPrefsInput): Promise<ActionResult> {
       defaultModels,
       agentOverrides: overrides,
       monthlyBudgetUsd: monthlyBudgetUsd === "" ? null : monthlyBudgetUsd,
+      budgetHardStop,
     },
   });
   revalidatePath("/settings/ai");

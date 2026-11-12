@@ -1,7 +1,7 @@
 "use client";
 
 import { useState, useTransition } from "react";
-import { useForm, useWatch } from "react-hook-form";
+import { Controller, useForm, useWatch } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { CheckCircle2, ExternalLink, KeyRound, Loader2, PlugZap, Trash2, XCircle } from "lucide-react";
 import { toast } from "sonner";
@@ -11,6 +11,7 @@ import { Button } from "@/components/ui/button";
 import { Card, CardAction, CardContent, CardDescription, CardFooter, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { NativeSelect } from "@/components/ui/native-select";
+import { Switch } from "@/components/ui/switch";
 import { FormField } from "@/components/form-field";
 import { aiPrefsSchema, type AiPrefsInput } from "@/lib/validation/settings";
 import { deleteApiKey, saveAiPrefs, saveApiKey, testApiKey } from "../actions";
@@ -236,6 +237,20 @@ function PrefsForm({ prefs, models }: { prefs: AiPrefsInput; models: Record<AiPr
           >
             <Input id="monthlyBudgetUsd" type="number" min={0} step="0.01" placeholder="e.g. 10" {...register("monthlyBudgetUsd")} />
           </FormField>
+          <div className="flex max-w-xl items-start justify-between gap-4">
+            <div>
+              <p className="text-sm font-medium">Stop AI at the budget</p>
+              <p className="text-sm text-muted-foreground">
+                Once this month&apos;s estimated spend reaches the budget, AI buttons and automatic AI drafts pause until next
+                month. Free website checks keep working.
+              </p>
+            </div>
+            <Controller
+              control={control}
+              name="budgetHardStop"
+              render={({ field }) => <Switch checked={!!field.value} onCheckedChange={field.onChange} aria-label="Stop AI at the budget" />}
+            />
+          </div>
         </CardContent>
         <CardFooter className="justify-end">
           <SaveButton pending={pending} dirty={formState.isDirty} />

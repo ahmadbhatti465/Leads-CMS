@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { z } from "zod";
 import { AgentsError } from "@/lib/ai/agents-client";
+import { publicMessage } from "@/lib/errors";
 import { runLeadTask } from "@/lib/ai/run";
 import { integrationRouteWithId } from "@/lib/integration-api";
 
@@ -16,7 +17,7 @@ export const POST = integrationRouteWithId(z.object({ force: z.boolean().default
     });
   } catch (err) {
     const status = err instanceof AgentsError ? err.status : 500;
-    return NextResponse.json({ error: err instanceof Error ? err.message : "Research failed" }, { status: status >= 400 && status < 600 ? status : 500 });
+    return NextResponse.json({ error: publicMessage(err, "Research failed", "[integrations]") }, { status: status >= 400 && status < 600 ? status : 500 });
   }
   return NextResponse.json(done ?? {});
 });

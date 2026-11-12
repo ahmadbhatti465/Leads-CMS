@@ -1,7 +1,7 @@
 import { z } from "zod";
 import { SERVICE_KEYS } from "@/lib/services";
 
-const optionalUrl = z.union([z.literal(""), z.url("Enter a full URL starting with https://")]);
+const optionalUrl = z.union([z.literal(""), z.url({ protocol: /^https?$/, error: "Enter a full URL starting with https://" })]);
 const hhmm = z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/, "Use HH:mm");
 
 export const passwordSchema = z
@@ -66,6 +66,7 @@ export const aiPrefsSchema = z.object({
     z.object({ provider: z.union([z.literal(""), providerEnum]), model: modelName }),
   ),
   monthlyBudgetUsd: z.union([z.literal(""), z.coerce.number().min(0).max(100000)]),
+  budgetHardStop: z.boolean().default(false),
 });
 export type AiPrefsInput = z.input<typeof aiPrefsSchema>;
 

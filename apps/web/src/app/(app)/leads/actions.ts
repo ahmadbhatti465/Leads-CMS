@@ -234,7 +234,7 @@ export async function logInteraction(input: LogInteractionInput): Promise<Action
     if (v.kind === "meeting") {
       const startsAt = zonedToUtc(v.meetingAt!, timezone);
       if (!startsAt) throw new Error("Invalid meeting time");
-      await tx.meeting.create({ data: { leadId: v.leadId, startsAt, location: v.url || null, notes: v.body || null } });
+      const meeting = await tx.meeting.create({ data: { leadId: v.leadId, startsAt, location: v.url || null, notes: v.body || null } });
       const row = await addInteraction(tx, v.leadId, {
         type: "MEETING",
         direction: "NONE",
@@ -245,7 +245,15 @@ export async function logInteraction(input: LogInteractionInput): Promise<Action
       });
       await advanceStageTo(tx, userId, v.leadId, "call_booked");
       await haltLeadSequences(tx, v.leadId, "pause", "Meeting booked");
-      emitSoon(userId, "meeting.created", { leadId: v.leadId, meetingId: row.id, startsAt: startsAt.toISOString(), location: v.url || null });
+      // Same payload shape as POST /api/integrations/meetings.
+      const lead = await tx.lead.findUniqueOrThrow({ where: { id: v.leadId } });
+      emitSoon(userId, "meeting.created", {
+        lead: leadSummary(lead),
+        leadId: v.leadId,
+        meetingId: meeting.id,
+        startsAt: startsAt.toISOString(),
+        location: v.url || null,
+      });
       return { interactionId: row.id, pausedSequences: 0 };
     }
 

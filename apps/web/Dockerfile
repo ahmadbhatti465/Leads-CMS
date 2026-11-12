@@ -25,5 +25,6 @@ RUN apk add --no-cache postgresql17-client tzdata
 ENV NODE_ENV=production NEXT_TELEMETRY_DISABLED=1 PORT=3000 HOSTNAME=0.0.0.0
 COPY --from=build /app ./
 EXPOSE 3000
-# Apply database migrations, then start the web server. The worker overrides this command.
-CMD ["sh", "-c", "npm run db:deploy && npm run start -w @leadflow/web"]
+# Apply database migrations, (re)create the AI service's restricted DB login, then start the web server.
+# The worker overrides this command.
+CMD ["sh", "-c", "npm run db:deploy && npm run db:agents-role && npm run start -w @leadflow/web"]

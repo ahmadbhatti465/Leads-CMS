@@ -20,6 +20,14 @@ COPY app ./app
 RUN --mount=type=cache,target=/root/.cache/pip PIP_NO_CACHE_DIR=0 pip install --retries 10 --timeout 120 .
 COPY prompts ./prompts
 
+# Run as an unprivileged user: Chromium loads untrusted websites (with --no-sandbox, which containers
+# need), so a browser exploit must not land as root.
+# The embedding model cache lives in its home (a fresh named volume copies this owner).
+ENV FASTEMBED_CACHE_PATH=/home/agents/fastembed
+RUN useradd --system --create-home --uid 10001 agents \
+ && mkdir -p "$FASTEMBED_CACHE_PATH" && chown agents "$FASTEMBED_CACHE_PATH"
+USER agents
+
 EXPOSE 8000
 HEALTHCHECK --interval=30s --timeout=5s --retries=3 CMD python -c "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health')"
 CMD ["python", "-m", "app"]

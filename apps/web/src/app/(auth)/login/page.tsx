@@ -1,14 +1,15 @@
 import type { Metadata } from "next";
 import { redirect } from "next/navigation";
 import { prisma } from "@leadflow/db";
-import { auth } from "@/auth";
+import { getUserId } from "@/lib/session";
 import { AuthForm } from "../auth-form";
 
 export const metadata: Metadata = { title: "Sign in" };
 
 export default async function LoginPage({ searchParams }: PageProps<"/login">) {
   if ((await prisma.user.count()) === 0) redirect("/setup");
-  if ((await auth())?.user) redirect("/");
+  // getUserId (not auth()) so a session revoked by a password change isn't bounced back to "/".
+  if (await getUserId()) redirect("/");
   const { callbackUrl } = await searchParams;
   const target = typeof callbackUrl === "string" ? new URL(callbackUrl, "http://x").pathname : undefined;
 

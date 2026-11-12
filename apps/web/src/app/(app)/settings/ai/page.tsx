@@ -49,6 +49,7 @@ export default async function AiSettingsPage() {
           AGENT_NAMES.map((a) => [a, { provider: overrides[a]?.provider ?? "", model: overrides[a]?.model ?? "" }]),
         ),
         monthlyBudgetUsd: settings.monthlyBudgetUsd ? Number(settings.monthlyBudgetUsd) : "",
+        budgetHardStop: settings.budgetHardStop,
       }}
     />
   );

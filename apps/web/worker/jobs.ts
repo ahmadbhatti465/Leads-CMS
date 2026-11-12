@@ -9,7 +9,7 @@ import { rescoreLeads } from "@/lib/rescore";
 import { createDueTasks } from "@/lib/sequences/engine";
 import { buildDigest } from "@/lib/digest";
 import { zonedParts } from "@/lib/sequences/schedule";
-import { emitEvent } from "@/lib/integrations";
+import { emitEvent, retryWebhooks } from "@/lib/integrations";
 
 const MINUTE = 60_000;
 // Tasks of soft-deleted leads (reminders without a lead are kept).
@@ -27,7 +27,7 @@ export async function aiDraft(taskId: string) {
   return draftTaskWithAi(taskId);
 }
 
-/** Every minute: wake snoozed tasks, meeting reminders, "tasks due" alerts, morning digests. */
+/** Every minute: wake snoozed tasks, meeting reminders, "tasks due" alerts, morning digests, webhook retries. */
 export async function minuteTick(now = new Date()) {
   // Snoozed tasks whose time has come are open again.
   await prisma.task.updateMany({ where: { status: "SNOOZED", dueAt: { lte: now }, ...NOT_DELETED }, data: { status: "OPEN", notifiedAt: null } });
@@ -35,6 +35,7 @@ export async function minuteTick(now = new Date()) {
   await meetingReminders(now);
   await dueTaskAlerts(now);
   await morningDigests(now);
+  await retryWebhooks(now);
 }
 
 async function meetingReminders(now: Date) {

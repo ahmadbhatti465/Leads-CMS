@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { z } from "zod";
 import { prisma } from "@leadflow/db";
 import { AgentsError } from "@/lib/ai/agents-client";
+import { publicMessage } from "@/lib/errors";
 import { runLeadTask } from "@/lib/ai/run";
 import { integrationRouteWithId } from "@/lib/integration-api";
 
@@ -30,7 +31,7 @@ export const POST = integrationRouteWithId(
       );
     } catch (err) {
       const status = err instanceof AgentsError ? err.status : 500;
-      return NextResponse.json({ error: err instanceof Error ? err.message : "Audit failed" }, { status: status >= 400 && status < 600 ? status : 500 });
+      return NextResponse.json({ error: publicMessage(err, "Audit failed", "[integrations]") }, { status: status >= 400 && status < 600 ? status : 500 });
     }
     const auditId = (done as { auditId?: string } | null)?.auditId;
     const audit = auditId

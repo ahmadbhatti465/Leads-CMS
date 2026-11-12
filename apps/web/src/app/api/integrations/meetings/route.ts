@@ -62,7 +62,7 @@ export const POST = integrationRoute(schema, async ({ userId, body }) => {
     await haltLeadSequences(tx, lead.id, "pause", "Meeting booked");
     return m;
   });
-  emitSoon(userId, "meeting.created", { lead: leadSummary(lead), meetingId: meeting.id, startsAt: startsAt.toISOString(), location: body.location ?? null });
+  emitSoon(userId, "meeting.created", { lead: leadSummary(lead), leadId: lead.id, meetingId: meeting.id, startsAt: startsAt.toISOString(), location: body.location ?? null });
   await rescoreLeads({ leadIds: [lead.id] });
   return NextResponse.json({ leadId: lead.id, meetingId: meeting.id, duplicate: false });
 });

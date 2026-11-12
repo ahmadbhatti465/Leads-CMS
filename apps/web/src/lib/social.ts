@@ -51,7 +51,7 @@ export const manualMetricsSchema = z.object({
 export const socialRunSchema = z
   .object({
     platform: z.enum(SOCIAL_PLATFORMS),
-    url: z.string().trim().url().max(500).optional(),
+    url: z.string().trim().max(500).pipe(z.url({ protocol: /^https?$/ })).optional(),
     text: z.string().max(20_000).optional(),
     image: z
       .string()

@@ -23,9 +23,19 @@ describe("FailureLimiter", () => {
 });
 
 describe("clientIp", () => {
-  it("takes the first X-Forwarded-For address", () => {
-    expect(clientIp(new Headers({ "x-forwarded-for": "1.2.3.4, 10.0.0.1" }))).toBe("1.2.3.4");
-    expect(clientIp(new Headers({ "x-real-ip": "5.6.7.8" }))).toBe("5.6.7.8");
-    expect(clientIp(undefined)).toBe("unknown");
+  it("trusts only the address the proxy appended, not ones the client sent", () => {
+    // Client forged "6.6.6.6"; Caddy appended the real address last.
+    expect(clientIp(new Headers({ "x-forwarded-for": "6.6.6.6, 1.2.3.4" }), 1)).toBe("1.2.3.4");
+    expect(clientIp(new Headers({ "x-forwarded-for": "1.2.3.4" }), 1)).toBe("1.2.3.4");
+  });
+
+  it("walks back one entry per trusted proxy hop", () => {
+    expect(clientIp(new Headers({ "x-forwarded-for": "6.6.6.6, 1.2.3.4, 10.0.0.2" }), 2)).toBe("1.2.3.4");
+    expect(clientIp(new Headers({ "x-forwarded-for": "1.2.3.4" }), 3)).toBe("1.2.3.4");
+  });
+
+  it("falls back to X-Real-IP, then unknown", () => {
+    expect(clientIp(new Headers({ "x-real-ip": "5.6.7.8" }), 1)).toBe("5.6.7.8");
+    expect(clientIp(undefined, 1)).toBe("unknown");
   });
 });

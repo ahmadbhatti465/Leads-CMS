@@ -8,6 +8,7 @@ import { resolveProviders } from "./providers";
 import { budgetWarning, logUsage } from "./usage";
 import { decryptSecret } from "@/lib/crypto";
 import { rescoreSoon } from "@/lib/rescore";
+import { nextScriptVersion } from "@/lib/script-version";
 import { latestPerPlatform, PLATFORM_LABEL, siteSocialIssues, socialLines, socialRunSchema } from "@/lib/social";
 import { toDateInput } from "@/lib/time";
 
@@ -99,7 +100,7 @@ export async function runLeadTask(userId: string, task: "research" | "audit" | "
   }
 
   const agent = task === "scripts" ? "script_writer" : task;
-  const providers = input.ai && !input.quick ? await resolveProviders(userId, agent) : [];
+  const providers = input.ai && !input.quick ? await providersFor(userId, task, agent, send) : [];
   const base = { lead: leadPayload(lead), profile: profilePayload(settings), providers };
   const research = lead.research ?? null;
 
@@ -212,16 +213,11 @@ export async function runLeadTask(userId: string, task: "research" | "audit" | "
   const scripts = (result.scripts ?? []) as ScriptOut[];
   await prisma.$transaction(async (tx) => {
     for (const s of scripts) {
-      const latest = await tx.script.findFirst({
-        where: { leadId: lead.id, kind: s.kind, sequence: s.sequence },
-        orderBy: { version: "desc" },
-        select: { version: true },
-      });
       await tx.script.create({
         data: {
           leadId: lead.id,
           kind: s.kind,
-          version: (latest?.version ?? 0) + 1,
+          version: await nextScriptVersion(tx, lead.id, s.kind, s.sequence),
           tone: input.tone,
           language: input.language,
           title: s.title,
@@ -236,6 +232,19 @@ export async function runLeadTask(userId: string, task: "research" | "audit" | "
   });
   await aiNote(lead.id, `Generated ${scripts.length} script${scripts.length === 1 ? "" : "s"}`, { kinds: input.kinds });
   return send("done", { cached: false, scripts: scripts.length, warnings: response.warnings });
+}
+
+/** Keys for the agent. With the budget hard stop reached, audits still run their free checks without AI. */
+async function providersFor(userId: string, task: string, agent: Parameters<typeof resolveProviders>[1], send: Send) {
+  try {
+    return await resolveProviders(userId, agent);
+  } catch (err) {
+    if (task === "audit" && err instanceof AgentsError && err.status === 402) {
+      send("progress", { message: `${err.message} Running the free checks only.`, warning: true });
+      return [];
+    }
+    throw err;
+  }
 }
 
 /** Social findings for the AI writers: latest audit per platform + website-derived checks. */

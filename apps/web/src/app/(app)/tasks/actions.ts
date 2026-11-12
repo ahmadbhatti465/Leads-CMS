@@ -24,6 +24,23 @@ function revalidateAll(leadId?: string | null) {
 
 const CHANNEL_TYPE: Record<string, InteractionType> = { email: "EMAIL", dm: "DM", call: "CALL", loom: "LOOM" };
 
+const PENDING = ["OPEN", "SNOOZED"] as const;
+const ALREADY_DONE = "This task was already completed or skipped (maybe in another tab).";
+
+class TaskAlreadyClosed extends Error {}
+
+/**
+ * Closes a task only if it's still open, inside the caller's transaction. A double click or a second
+ * tab therefore can't complete it twice — which would also advance its sequence by two steps.
+ */
+async function claimTask(tx: Prisma.TransactionClient, taskId: string, status: "DONE" | "SKIPPED") {
+  const { count } = await tx.task.updateMany({
+    where: { id: taskId, status: { in: [...PENDING] } },
+    data: { status, completedAt: new Date() },
+  });
+  if (!count) throw new TaskAlreadyClosed();
+}
+
 const sentSchema = z.object({
   leadId: z.string().min(1),
   taskId: z.string().optional(),
@@ -33,7 +50,7 @@ const sentSchema = z.object({
   body: z.string().max(20_000).optional(),
   platform: z.string().max(40).optional(),
   outcome: z.string().max(200).optional(),
-  url: z.union([z.literal(""), z.url("Enter a full link")]).optional(),
+  url: z.union([z.literal(""), z.url({ protocol: /^https?$/, error: "Enter a full link (https://…)" })]).optional(),
   confirmDnc: z.boolean().default(false),
 });
 export type MarkSentInput = z.input<typeof sentSchema>;
@@ -58,35 +75,43 @@ export async function markSent(input: MarkSentInput): Promise<ActionResult<{ war
 
   const task = v.taskId ? await prisma.task.findFirst({ where: { id: v.taskId, userId } }) : null;
   if (v.taskId && !task) return fail("Task not found");
+  if (task && task.leadId && task.leadId !== v.leadId) return fail("That task belongs to another lead");
+  if (task && !(PENDING as readonly string[]).includes(task.status)) return fail(ALREADY_DONE);
 
-  await transaction(async (tx) => {
-    if (v.channel !== "done") {
-      const row = await addInteraction(tx, v.leadId, {
-        type: CHANNEL_TYPE[v.channel],
-        direction: "OUT",
-        subject: v.subject || null,
-        body: v.body || null,
-        outcome: v.outcome || null,
-        url: v.url || null,
-        platform: v.platform || (v.channel === "email" ? "email" : null),
-        meta: { taskId: task?.id ?? null, scriptId: v.scriptId ?? null } as Prisma.InputJsonValue,
-      });
-      // Attribution for analytics (which template / A-B variant / step produced this touch).
-      if (task || v.scriptId) {
-        await tx.interaction.update({
-          where: { id: row.id },
-          data: { templateId: task?.templateId, sequenceStepId: task?.stepId, variant: task?.variant, scriptId: v.scriptId ?? null },
+  try {
+    await transaction(async (tx) => {
+      // Claim the task first: if it was closed meanwhile, nothing below is written.
+      if (task) await claimTask(tx, task.id, "DONE");
+      if (v.channel !== "done") {
+        const row = await addInteraction(tx, v.leadId, {
+          type: CHANNEL_TYPE[v.channel],
+          direction: "OUT",
+          subject: v.subject || null,
+          body: v.body || null,
+          outcome: v.outcome || null,
+          url: v.url || null,
+          platform: v.platform || (v.channel === "email" ? "email" : null),
+          meta: { taskId: task?.id ?? null, scriptId: v.scriptId ?? null } as Prisma.InputJsonValue,
         });
+        // Attribution for analytics (which template / A-B variant / step produced this touch).
+        if (task || v.scriptId) {
+          await tx.interaction.update({
+            where: { id: row.id },
+            data: { templateId: task?.templateId, sequenceStepId: task?.stepId, variant: task?.variant, scriptId: v.scriptId ?? null },
+          });
+        }
+        await advanceStageTo(tx, userId, v.leadId, "contacted");
       }
-      await advanceStageTo(tx, userId, v.leadId, "contacted");
-    }
-    if (v.scriptId) await tx.script.updateMany({ where: { id: v.scriptId, lead: { userId } }, data: { usedAt: new Date() } });
-    if (task) {
-      await tx.task.update({ where: { id: task.id }, data: { status: "DONE", completedAt: new Date() } });
-      if (task.enrollmentId) await advanceEnrollment(tx, task.enrollmentId);
-      else if (task.type !== "REMINDER") await tx.lead.update({ where: { id: v.leadId }, data: { nextFollowUpAt: null } });
-    }
-  });
+      if (v.scriptId) await tx.script.updateMany({ where: { id: v.scriptId, lead: { userId } }, data: { usedAt: new Date() } });
+      if (task) {
+        if (task.enrollmentId) await advanceEnrollment(tx, task.enrollmentId);
+        else if (task.type !== "REMINDER") await tx.lead.update({ where: { id: v.leadId }, data: { nextFollowUpAt: null } });
+      }
+    });
+  } catch (err) {
+    if (err instanceof TaskAlreadyClosed) return fail(ALREADY_DONE);
+    throw err;
+  }
 
   revalidateAll(v.leadId);
   rescoreSoon([v.leadId]);
@@ -102,10 +127,15 @@ export async function skipTask(taskId: string): Promise<ActionResult> {
   const userId = await requireUserId();
   const task = await prisma.task.findFirst({ where: { id: taskId, userId } });
   if (!task) return fail("Task not found");
-  await transaction(async (tx) => {
-    await tx.task.update({ where: { id: taskId }, data: { status: "SKIPPED", completedAt: new Date() } });
-    if (task.enrollmentId) await advanceEnrollment(tx, task.enrollmentId);
-  });
+  try {
+    await transaction(async (tx) => {
+      await claimTask(tx, taskId, "SKIPPED");
+      if (task.enrollmentId) await advanceEnrollment(tx, task.enrollmentId);
+    });
+  } catch (err) {
+    if (err instanceof TaskAlreadyClosed) return fail(ALREADY_DONE);
+    throw err;
+  }
   revalidateAll(task.leadId);
   return { ok: true, message: task.enrollmentId ? "Step skipped — next step scheduled" : "Skipped" };
 }
@@ -129,7 +159,12 @@ export async function snoozeTask(taskId: string, input: z.input<typeof snoozeSch
   if (until.date) dueAt = zonedToUtc(until.date, settings.timezone, settings.workStartHour);
   else if (until.days) dueAt = nextWorkingTime(addDays(new Date(), until.days), w);
   if (!dueAt) return fail("Pick a date");
-  await prisma.task.update({ where: { id: taskId }, data: { status: dueAt > new Date() ? "SNOOZED" : "OPEN", dueAt, notifiedAt: null } });
+  // Only open/snoozed tasks: snoozing a finished task would bring it back.
+  const { count } = await prisma.task.updateMany({
+    where: { id: taskId, status: { in: [...PENDING] } },
+    data: { status: dueAt > new Date() ? "SNOOZED" : "OPEN", dueAt, notifiedAt: null },
+  });
+  if (!count) return fail(ALREADY_DONE);
   if (task.leadId) await prisma.lead.update({ where: { id: task.leadId }, data: { nextFollowUpAt: dueAt } });
   revalidateAll(task.leadId);
   return { ok: true, message: until.date ? "Rescheduled" : `Snoozed ${until.days} day${until.days === 1 ? "" : "s"}` };

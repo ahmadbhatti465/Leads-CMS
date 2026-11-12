@@ -55,7 +55,7 @@ export const logInteractionSchema = z.object({
   body: text(20_000).optional(),
   outcome: text(200).optional(),
   platform: text(40).optional(),
-  url: z.union([z.literal(""), z.url("Enter a full URL")]).optional(),
+  url: z.union([z.literal(""), z.url({ protocol: /^https?$/, error: "Enter a full URL (https://…)" })]).optional(),
   occurredAt: z.string().optional(), // datetime-local
   meetingAt: z.string().optional(),
   nextFollowUpAt: z.string().optional(), // yyyy-mm-dd

@@ -111,7 +111,8 @@ export async function ingestLeads(userId: string, raw: Record<string, unknown>[]
       emitSoon(userId, "lead.created", { lead: leadSummary(lead), source: draft.source });
       results.push({ index: r.row, status: "created", leadId: lead.id, matchedBy: match?.reasons, warnings: r.warnings });
     } catch (err) {
-      results.push({ index: r.row, status: "invalid", warnings: r.warnings, error: err instanceof Error ? err.message : "Failed to save" });
+      console.error("[ingest] row", r.row, err);
+      results.push({ index: r.row, status: "invalid", warnings: r.warnings, error: "Couldn't save this lead (see the LeadFlow server log)." });
     }
   }
 

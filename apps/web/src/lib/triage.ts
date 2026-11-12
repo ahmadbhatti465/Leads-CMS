@@ -15,6 +15,21 @@ import { mapLimit, shouldDeepAudit, TRIAGE_BATCH, TRIAGE_CONCURRENCY } from "@/l
 
 const silent = () => {};
 
+// Longer than any real run (the agents stream times out after 7 min), so only orphans match.
+const STALE_AUDIT_MS = 15 * 60_000;
+
+/**
+ * Audits whose run died with the process (restart, crash, deploy) would stay "RUNNING" forever, so the
+ * Audit tab spins and the lead looks busy. Mark them failed so they can simply be run again.
+ */
+export async function failStaleAudits(now = new Date()) {
+  const { count } = await prisma.audit.updateMany({
+    where: { status: { in: ["RUNNING", "PENDING"] }, updatedAt: { lt: new Date(now.getTime() - STALE_AUDIT_MS) } },
+    data: { status: "FAILED", error: "The audit was interrupted (the app restarted). Run it again." },
+  });
+  return count;
+}
+
 /** Picks the next leads: explicit requests first, then never-audited leads of users with auto-triage on. */
 async function pickLeads(limit: number) {
   const requested = await prisma.lead.findMany({
@@ -44,6 +59,7 @@ async function pickLeads(limit: number) {
 /** One triage pass. Returns how many leads were checked and which ones earned a full audit. */
 export async function triageTick(limit = TRIAGE_BATCH) {
   const idle = { checked: 0, failed: 0, deep: [] as { leadId: string; userId: string }[] };
+  await failStaleAudits();
   // Audits run in the AI service: while it's down (e.g. the worker started first), wait for the next tick
   // instead of recording a failed audit on every lead, which would stop them being picked again.
   if (!(await agentsOnline())) return { ...idle, offline: true };

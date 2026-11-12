@@ -45,9 +45,8 @@ export async function draftTaskWithAi(taskId: string): Promise<TaskDraft> {
   if (!task?.lead) throw new AgentsError("Task not found", 404);
   const userId = task.userId;
   const lead = task.lead;
-  const [settings, providers, history, audit] = await Promise.all([
+  const [settings, history, audit] = await Promise.all([
     loadSettings(userId),
-    resolveProviders(userId, "followup"),
     historyFor(lead.id),
     prisma.audit.findFirst({ where: { leadId: lead.id, status: "DONE" }, orderBy: { createdAt: "desc" } }),
   ]);
@@ -55,6 +54,7 @@ export async function draftTaskWithAi(taskId: string): Promise<TaskDraft> {
 
   let draft: TaskDraft;
   try {
+    const providers = await resolveProviders(userId, "followup"); // throws when the budget hard stop is hit
     const res = await callAgent<{ draft: { action: string; reason: string; subject?: string; body?: string; wait_days?: number } }>(
       "followup",
       {
@@ -84,8 +84,12 @@ export async function draftTaskWithAi(taskId: string): Promise<TaskDraft> {
     draft = { source: "ai", aiError: e.message };
   }
 
-  await prisma.task.update({ where: { id: taskId }, data: { draft: draft as Prisma.InputJsonValue } });
-  if (!draft.aiError) {
+  // The user may have finished or skipped the task while the AI was writing: don't touch it then.
+  const { count } = await prisma.task.updateMany({
+    where: { id: taskId, status: { in: ["OPEN", "SNOOZED"] } },
+    data: { draft: draft as Prisma.InputJsonValue },
+  });
+  if (count && !draft.aiError) {
     await notify(userId, { type: "draft_ready", title: `Draft ready for ${lead.name}`, body: draft.reason, link: "/" });
   }
   return draft;

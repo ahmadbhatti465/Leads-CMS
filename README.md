@@ -64,6 +64,8 @@ Edit `.env` and fill in the blanks:
 | `POSTGRES_PASSWORD` | any long random string (also update it inside `DATABASE_URL`) |
 | `AUTH_SECRET`, `ENCRYPTION_KEY` | `node -e "console.log(require('crypto').randomBytes(32).toString('base64'))"` (run twice) |
 | `AGENTS_INTERNAL_SECRET` | any long random string |
+| `AGENTS_DB_PASSWORD` | `node -e "console.log(require('crypto').randomBytes(24).toString('hex'))"` (hex: it goes into a URL) — password of the AI service's restricted database login, created automatically |
+| `BACKUP_ENCRYPTION_KEY` | optional, recommended: same command as `ENCRYPTION_KEY`; encrypts the nightly backups — keep a copy off the server |
 | `VAPID_PUBLIC_KEY`, `VAPID_PRIVATE_KEY` | `npx web-push generate-vapid-keys` (optional — only for browser push) |
 
 > ⚠️ Keep `ENCRYPTION_KEY` safe. If it changes, saved API keys can't be decrypted (you'd re-enter them).
@@ -136,8 +138,15 @@ untrusted websites in headless Chrome, sits on its own network and can't reach R
 **Security on a public server:**
 - Set `SETUP_TOKEN` before the first start: `/setup` (creating the owner account) then asks for it, so a
   stranger can't claim the account before you do. Or create the owner with `npm run db:seed` instead.
-- Sign-in locks for 15 minutes after 5 wrong passwords for an account (or 20 from one IP).
-- Change your password in **Settings → Profile → Password**.
+- After 5 wrong passwords for an account from one IP (or 20 from one IP in total), that IP has to wait
+  15 minutes. Someone who knows your email can't lock *you* out — only their own address.
+- Change your password in **Settings → Profile → Password**. This signs out every other device (a
+  stolen session stops working); you stay signed in on the one you used.
+- `TRUSTED_PROXY_HOPS` (default 1, for Caddy) tells the login limit which `X-Forwarded-For` entry is the
+  real client address. Don't expose port 3000 directly — keep the app behind the proxy.
+- The AI service container runs as a non-root user and connects to Postgres with its own login
+  (`leadflow_agents`) that can only read interactions, write their embeddings and keep its checkpoints:
+  it opens untrusted websites in Chrome, so it never holds the owner password.
 
 Update later with `git pull && docker compose -f docker-compose.yml -f docker-compose.prod.yml up -d --build`.
 
@@ -198,12 +207,16 @@ accept authenticated calls: set `LEADFLOW_WEBHOOK_SECRET` (workflow 02) and `BOO
 
 - The worker runs `pg_dump` every night at 03:00 into `./backups` (`BACKUP_DIR`), keeping the newest 14
   (`BACKUP_KEEP`). **Settings → Backup & export → Back up now** runs one immediately.
-- Backups hold every lead's contact details and are not encrypted: they're written readable by the
-  owner only (on Linux), but keep copies somewhere private.
+- Backups hold every lead's contact details. Set `BACKUP_ENCRYPTION_KEY` (32 random bytes, base64) and
+  they're written encrypted (AES-256-GCM) as `….sql.gz.enc`. **Keep a copy of that key somewhere other
+  than the server** — without it the backups can't be restored. Without the key they're plain `.sql.gz`,
+  readable by the owner only (on Linux).
 - Copy the `backups` folder to another drive or a cloud folder now and then.
 - **Restore** a backup (replaces current data) — on Windows run this in Git Bash:
 
   ```bash
+  # encrypted backups: decrypt first (reads BACKUP_ENCRYPTION_KEY from the environment or .env)
+  node scripts/decrypt-backup.mjs backups/leadflow-YYYY-MM-DD-HH-MM.sql.gz.enc
   gunzip -c backups/leadflow-YYYY-MM-DD-HH-MM.sql.gz | docker compose exec -T postgres psql -U leadflow -d leadflow
   ```
 

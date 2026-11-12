@@ -18,6 +18,8 @@ x-app-env: &app-env
   VAPID_SUBJECT: ${VAPID_SUBJECT:-mailto:admin@localhost}
   BACKUP_DIR: /backups
   BACKUP_KEEP: ${BACKUP_KEEP:-14}
+  BACKUP_ENCRYPTION_KEY: ${BACKUP_ENCRYPTION_KEY:-}
+  TRUSTED_PROXY_HOPS: ${TRUSTED_PROXY_HOPS:-1}
   SETUP_TOKEN: ${SETUP_TOKEN:-}
   TZ: ${TZ:-Asia/Karachi}
 
@@ -66,7 +68,10 @@ services:
       context: .
       dockerfile: apps/web/Dockerfile
     restart: unless-stopped
-    environment: *app-env
+    environment:
+      <<: *app-env
+      # The web container creates the AI service's restricted DB login at start (packages/db/prisma/agents-role.ts).
+      AGENTS_DB_PASSWORD: ${AGENTS_DB_PASSWORD:?set AGENTS_DB_PASSWORD (16+ random characters)}
     networks: [core, agents]
     ports:
       - "127.0.0.1:3000:3000"
@@ -102,14 +107,19 @@ services:
     restart: unless-stopped
     networks: [agents]
     environment:
-      DATABASE_URL: postgresql://${POSTGRES_USER:-leadflow}:${POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB:-leadflow}
+      # Restricted login (reads interactions, writes embeddings + its checkpoints) — never the DB owner:
+      # this container opens untrusted websites in Chrome.
+      DATABASE_URL: postgresql://leadflow_agents:${AGENTS_DB_PASSWORD:?set AGENTS_DB_PASSWORD}@postgres:5432/${POSTGRES_DB:-leadflow}
       AGENTS_INTERNAL_SECRET: ${AGENTS_INTERNAL_SECRET}
       PRICES_OVERRIDE: ${PRICES_OVERRIDE:-}
       EMBEDDING_MODEL: ${EMBEDDING_MODEL:-BAAI/bge-small-en-v1.5}
     volumes:
-      - fastembed-cache:/tmp/fastembed_cache
+      # New name + path for the non-root image: the old root-owned "fastembed-cache" volume isn't writable.
+      - fastembed-models:/home/agents/fastembed
     depends_on:
       postgres: { condition: service_healthy }
+      # The web container creates the agents DB login and its schema before it reports healthy.
+      web: { condition: service_healthy }
 
   # n8n — free, self-hosted automation (Community Edition). Open http://localhost:5678
   #   docker compose up -d n8n
@@ -151,5 +161,5 @@ services:
 volumes:
   pgdata:
   redisdata:
-  fastembed-cache:
+  fastembed-models:
   n8n-data:

@@ -22,6 +22,7 @@ import { getSettings, getUserId, requireUserId } from "@/lib/session";
 import { daysFromNow, formatDate, relativeTime, toDateInput } from "@/lib/time";
 import { offeredNeeds, type Fit, type ServiceNeed } from "@/lib/services";
 import { latestPerPlatform, siteSocialIssues, type SocialIssue, type SocialMetrics, type SocialPlatformKey } from "@/lib/social";
+import { safeHref } from "@/lib/safe-href";
 
 const LEAD_TABS = ["overview", "timeline", "scripts", "audit", "social", "tasks"];
 
@@ -244,10 +245,12 @@ export default async function LeadPage({ params, searchParams }: PageProps<"/lea
                       <CalendarClock className="size-4 text-muted-foreground" />
                       <span className="font-medium">{formatDate(m.startsAt, tz, true)}</span>
                       <span className="text-muted-foreground">({relativeTime(m.startsAt)})</span>
-                      {m.location && (
-                        <a href={m.location} target="_blank" rel="noreferrer" className="text-primary hover:underline">
+                      {safeHref(m.location) ? (
+                        <a href={safeHref(m.location)!} target="_blank" rel="noreferrer" className="text-primary hover:underline">
                           Join
                         </a>
+                      ) : (
+                        m.location && <span className="text-muted-foreground">{m.location}</span>
                       )}
                     </div>
                   ))}
@@ -373,7 +376,7 @@ export default async function LeadPage({ params, searchParams }: PageProps<"/lea
                   {lead.socials.map((s) => (
                     <a
                       key={s.id}
-                      href={s.url}
+                      href={safeHref(s.url) ?? undefined}
                       target="_blank"
                       rel="noreferrer"
                       title={`${socialMeta(s.platform).label}: ${s.url}`}

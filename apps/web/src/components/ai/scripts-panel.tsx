@@ -19,6 +19,7 @@ import { toastResult } from "@/lib/toast-result";
 import { cn } from "@/lib/utils";
 import { SCRIPT_KIND_LABEL, type ScriptKindValue } from "@/lib/validation/templates";
 import { AiBadge, ProgressLog } from "./ai-ui";
+import { safeHref } from "@/lib/safe-href";
 
 export type ScriptView = {
   id: string;
@@ -154,9 +155,9 @@ function ScriptCard({ leadId, versions, socials }: { leadId: string; versions: S
               </Button>
             )}
             <CopyButton text={s.body} label={s.kind.endsWith("EMAIL") ? "Copy body" : "Copy"} toastLabel="Copied to clipboard" />
-            {profile && (
+            {profile && safeHref(profile.url) && (
               <Button size="sm" variant="outline" asChild>
-                <a href={profile.url} target="_blank" rel="noreferrer">
+                <a href={safeHref(profile.url)!} target="_blank" rel="noreferrer">
                   <ExternalLink /> Open profile
                 </a>
               </Button>

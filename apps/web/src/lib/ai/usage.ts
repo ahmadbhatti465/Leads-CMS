@@ -1,6 +1,7 @@
 import "server-only";
 import { prisma } from "@leadflow/db";
 import { loadSettings } from "@/lib/settings";
+import { AgentsError } from "./agents-client";
 
 export type UsageEntry = {
   agent: string;
@@ -60,7 +61,24 @@ export async function logUsage(userId: string, leadId: string | null, usage: Usa
   }
 }
 
-/** Returns a warning string if this month's spend is over budget (AI still runs — it's a soft limit). */
+/**
+ * With "Stop AI at the budget" on (Settings → AI), refuses new AI calls once this month's estimated spend
+ * reaches the budget. Free work (website checks, templates) is unaffected.
+ */
+export async function assertWithinBudget(userId: string) {
+  const settings = await loadSettings(userId);
+  if (!settings.budgetHardStop || !settings.monthlyBudgetUsd) return;
+  const budget = Number(settings.monthlyBudgetUsd);
+  const spent = await monthSpend(userId);
+  if (spent >= budget) {
+    throw new AgentsError(
+      `Monthly AI budget reached ($${spent.toFixed(2)} of $${budget.toFixed(2)}). AI is paused until next month — raise the budget or turn off "Stop AI at the budget" in Settings → AI.`,
+      402,
+    );
+  }
+}
+
+/** Returns a warning string if this month's spend is over budget (AI still runs unless the hard stop is on). */
 export async function budgetWarning(userId: string): Promise<string | null> {
   const settings = await loadSettings(userId);
   if (!settings.monthlyBudgetUsd) return null;

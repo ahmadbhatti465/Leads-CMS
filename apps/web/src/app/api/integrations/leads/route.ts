@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { z } from "zod";
 import { prisma } from "@leadflow/db";
+import { publicMessage } from "@/lib/errors";
 import { leadSummary } from "@/lib/integrations";
 import { integrationRoute } from "@/lib/integration-api";
 import { ingestLeads } from "@/lib/leads/ingest";
@@ -88,7 +89,7 @@ export const POST = integrationRoute(postSchema, async ({ userId, body }) => {
   let enrolled: { enrolled: number; skipped: number } | undefined;
   const created = result.results.filter((r) => r.status === "created").map((r) => r.leadId!);
   if (body.sequenceId && created.length) {
-    enrolled = await enrollLeads(userId, body.sequenceId, created).catch((e: Error) => ({ enrolled: 0, skipped: created.length, error: e.message }));
+    enrolled = await enrollLeads(userId, body.sequenceId, created).catch((e: unknown) => ({ enrolled: 0, skipped: created.length, error: publicMessage(e, "Couldn't enroll", "[integrations]") }));
   }
   return NextResponse.json({ ...result, enrolled });
 });

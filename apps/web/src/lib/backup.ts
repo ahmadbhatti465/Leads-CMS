@@ -4,8 +4,10 @@ import { mkdir, readdir, rm, stat } from "node:fs/promises";
 import path from "node:path";
 import { pipeline } from "node:stream/promises";
 import { createGzip } from "node:zlib";
+import { backupKey, encryptStream } from "./backup-crypto";
 
 const PREFIX = "leadflow-";
+const isBackupFile = (f: string) => f.startsWith(PREFIX) && (f.endsWith(".sql.gz") || f.endsWith(".sql.gz.enc"));
 
 /** Repo root: npm scripts run from apps/web; in Docker the cwd is already the root. */
 function repoRoot() {
@@ -25,6 +27,7 @@ function hasPgDump() {
  * Daily Postgres backup: pg_dump → gzip → BACKUP_DIR/leadflow-YYYY-MM-DD-HHmm.sql.gz, keeping the newest
  * BACKUP_KEEP files (default 14). Uses a local pg_dump if installed, otherwise the one inside the
  * postgres Docker container (works out of the box on Windows + Docker Desktop).
+ * With BACKUP_ENCRYPTION_KEY set, the file is encrypted (…sql.gz.enc; see lib/backup-crypto.ts).
  */
 export async function runBackup(): Promise<{ file: string; bytes: number; removed: string[] }> {
   const url = process.env.DATABASE_URL;
@@ -32,8 +35,9 @@ export async function runBackup(): Promise<{ file: string; bytes: number; remove
   const dir = backupDir();
   // Dumps hold every lead's contact details: keep them readable by this user only (no effect on Windows).
   await mkdir(dir, { recursive: true, mode: 0o700 });
+  const key = backupKey(); // validate before running pg_dump
   const stamp = new Date().toISOString().replace(/[:T]/g, "-").slice(0, 16);
-  const file = path.join(dir, `${PREFIX}${stamp}.sql.gz`);
+  const file = path.join(dir, `${PREFIX}${stamp}.sql.gz${key ? ".enc" : ""}`);
 
   const db = new URL(url.split("?")[0]);
   const args = ["--no-owner", "--no-privileges", "--clean", "--if-exists"];
@@ -62,7 +66,8 @@ export async function runBackup(): Promise<{ file: string; bytes: number; remove
     child.on("error", reject);
     child.on("close", (code) => resolve(code ?? 1));
   });
-  await pipeline(child.stdout, createGzip(), createWriteStream(file, { mode: 0o600 }));
+  const out = createWriteStream(file, { mode: 0o600 });
+  await (key ? pipeline(child.stdout, createGzip(), encryptStream(key), out) : pipeline(child.stdout, createGzip(), out));
   const code = await exited;
   if (code !== 0) {
     await rm(file, { force: true });
@@ -70,7 +75,7 @@ export async function runBackup(): Promise<{ file: string; bytes: number; remove
   }
 
   const keep = Math.max(1, Number(process.env.BACKUP_KEEP ?? 14));
-  const all = (await readdir(dir)).filter((f) => f.startsWith(PREFIX) && f.endsWith(".sql.gz")).sort().reverse();
+  const all = (await readdir(dir)).filter(isBackupFile).sort().reverse();
   const removed = all.slice(keep);
   for (const f of removed) await rm(path.join(dir, f), { force: true });
   return { file, bytes: (await stat(file)).size, removed };
@@ -79,7 +84,7 @@ export async function runBackup(): Promise<{ file: string; bytes: number; remove
 export async function listBackups() {
   const dir = backupDir();
   try {
-    const files = (await readdir(dir)).filter((f) => f.startsWith(PREFIX) && f.endsWith(".sql.gz")).sort().reverse();
+    const files = (await readdir(dir)).filter(isBackupFile).sort().reverse();
     return Promise.all(files.map(async (f) => ({ name: f, bytes: (await stat(path.join(dir, f))).size })));
   } catch {
     return [];

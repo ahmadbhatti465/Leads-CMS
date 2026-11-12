@@ -40,7 +40,10 @@ export default async function DataPage() {
           <CardDescription>
             The worker runs a full Postgres backup (pg_dump, gzipped) every night at 03:00 and keeps the newest {keep}. Files are
             saved on this machine in <code className="rounded bg-muted px-1 font-mono text-xs">{backupDir()}</code> — copy that folder
-            somewhere safe (another drive or cloud folder) from time to time. Restore instructions are in the README.
+            somewhere safe (another drive or cloud folder) from time to time. Restore instructions are in the README.{" "}
+            {process.env.BACKUP_ENCRYPTION_KEY
+              ? "Backups are encrypted with BACKUP_ENCRYPTION_KEY — keep a copy of that key somewhere other than this server."
+              : "Backups are not encrypted: set BACKUP_ENCRYPTION_KEY to encrypt them (recommended before copying them off this machine)."}
           </CardDescription>
         </CardHeader>
         <CardContent>

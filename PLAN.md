@@ -239,11 +239,49 @@ services and can pay. Done in this order:
 - [x] Export-all omits webhook secret + token hash; malformed AI answers still log tokens/cost
 - [x] CSP + HSTS, backups with `PGPASSWORD` + owner-only files, prompt rule against injected instructions
 - [x] Docker: web healthcheck, worker waits for it; CI runs `next build` and builds both images
-- [ ] Encrypted backups (needs a matching restore tool)
+- [x] Encrypted backups (needs a matching restore tool) — done in Phase 9
+
+### Phase 9 — Second audit fixes (2026-11-12)
+- [x] Login lockout can't be used against the owner: failures counted per account + IP (5) and per IP
+      (20); client IP = entry added by the last trusted proxy (`TRUSTED_PROXY_HOPS`)
+- [x] Password change signs out every other session (`User.sessionVersion` in the JWT, checked by
+      `getUserId`), current browser re-signed in
+- [x] Tasks can't be completed/skipped twice (claimed inside the transaction); snoozing a finished task
+      refused; task must belong to the lead; late AI drafts don't overwrite closed tasks
+- [x] AI service in Docker: non-root user, restricted Postgres login `leadflow_agents`
+      (`AGENTS_DB_PASSWORD`, created by `db:agents-role` at web start), new `fastembed-models` volume
+- [x] YouTube key sent as `X-Goog-Api-Key` header (dropped on cross-host redirects); httpx URL logging off
+- [x] `meeting.created` from the app sends the real meeting id (+ `lead`, like the API route)
+- [x] Sequence edits keep enrollments on the same step (`remapStepIndex`); step ids scoped to the sequence;
+      deleting a sequence keeps task history (`Task.enrollment` SET NULL)
+- [x] Orphaned RUNNING audits marked failed after 15 min (`failStaleAudits`, each triage tick)
+- [x] Lighthouse pins the audited host to its checked IP (`--host-resolver-rules`)
+- [x] Integration API returns only user-facing error messages (`PublicError` / `publicMessage`)
+- [x] Webhook outbox (`WebhookDelivery`) with retries 1m/5m/30m/2h/6h, delivery id + `attempt`, failures
+      shown in Settings → Integrations; n8n 02 rejects stale (`sentAt` > 10 min) and repeated ids
+- [x] Outside links rendered only if http(s) (`safeHref`); URL inputs restricted to http(s)
+- [x] Script version numbers serialized per lead (advisory lock)
+- [x] Optional AI budget hard stop (Settings → AI → "Stop AI at the budget")
+- [x] Encrypted backups (`BACKUP_ENCRYPTION_KEY`, AES-256-GCM) + `scripts/decrypt-backup.mjs`
 
 ---
 
-## Current status (2026-11-11)
+## Current status (2026-11-12)
+
+**Second audit (12 Nov):** all findings fixed (Phase 9). Checks: typecheck, lint, Vitest, pytest, ruff.
+Migration `20261112120000_audit_fixes` (User.sessionVersion, Settings.budgetHardStop, Task.enrollment
+SET NULL, WebhookDelivery) is hand-written — Docker wasn't running, so it hasn't been applied or
+tested against a live database yet.
+**Actions for the user:**
+- Add `AGENTS_DB_PASSWORD` (16+ random chars) to `.env` — `docker compose` refuses to start without
+  it — then `docker compose up -d --build`. The web container applies the migration and creates the
+  `leadflow_agents` login before the AI service starts. The old `fastembed-cache` volume can be removed
+  (`docker volume rm leadflow_fastembed-cache`); the model downloads once into `fastembed-models`.
+- Optional: set `BACKUP_ENCRYPTION_KEY` and keep a copy off the server.
+- Re-import n8n workflow 02 (replay protection) and keep n8n's clock in sync.
+- Nobody is signed out by the upgrade itself: existing sessions count as version 0 and stay valid.
+
+### Status 2026-11-11
 
 **Everything in Docker (11 Nov):** `docker compose up -d --build` (`npm run up`) runs the whole stack
 (Postgres, Redis, web, worker, agents, n8n); `restart: unless-stopped` brings it back whenever Docker
@@ -286,8 +324,6 @@ Next ideas: deal-size estimate per need (needs a price list); PDF export of the 
 - [ ] AI keys: none saved since the database was re-seeded (an earlier Gemini key needed billing at
       aistudio.google.com/billing). Add an Anthropic/OpenAI/Gemini key in Settings → AI; until then AI
       buttons are unavailable; everything else works.
-- [ ] `apps/agents` Docker image not yet built successfully (pip/npm downloads reset by the network).
-      Locally the AI service runs fine with `npm run agents`.
 - [ ] n8n: create the owner account at http://localhost:5678; add an IMAP credential to activate workflow 03;
       set the webhook in Settings → Integrations (`http://localhost:5678/webhook/leadflow`) and activate
       02/04 (the DB re-seed cleared the webhook; the integration token was restored from `.env`).

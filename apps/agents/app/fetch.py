@@ -116,14 +116,25 @@ def client(timeout: float = 20) -> httpx.AsyncClient:
     )
 
 
-async def fetch_page(http: httpx.AsyncClient, url: str, method: str = "GET", read_body: bool = True) -> Page:
-    """Fetches a URL, following redirects safely and capping the body at 5 MB."""
+async def fetch_page(
+    http: httpx.AsyncClient,
+    url: str,
+    method: str = "GET",
+    read_body: bool = True,
+    headers: dict[str, str] | None = None,
+) -> Page:
+    """Fetches a URL, following redirects safely and capping the body at 5 MB.
+
+    `headers` (e.g. an API key) are sent only to the original host: a redirect elsewhere drops them.
+    """
     started = time.perf_counter()
     redirects: list[str] = []
     current = url
+    origin = urlparse(url).hostname
     for _ in range(MAX_REDIRECTS + 1):
         await assert_public_url(current)
-        async with http.stream(method, current) as resp:
+        extra = headers if headers and urlparse(current).hostname == origin else None
+        async with http.stream(method, current, headers=extra) as resp:
             if resp.is_redirect and "location" in resp.headers:
                 redirects.append(current)
                 current = urljoin(current, resp.headers["location"])

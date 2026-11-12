@@ -65,8 +65,10 @@ docker compose exec n8n n8n import:workflow --separate --input=/workflows
 3. **Required:** copy the signing secret shown once into the repo-root `.env` as
    `LEADFLOW_WEBHOOK_SECRET=…` and restart n8n (`docker compose up -d n8n`). Workflow 02 checks
    `X-LeadFlow-Signature` (`sha256=` + HMAC-SHA256 of the body) and ignores anything not signed with it,
-   so nobody who finds the webhook URL can feed it fake leads. Missed the secret? **Rotate secret**
-   in Settings → Integrations shows a new one.
+   so nobody who finds the webhook URL can feed it fake leads. It also drops events whose signed `sentAt`
+   is more than 10 minutes old and event `id`s it has already handled, so a captured request can't be
+   replayed (keep the n8n server's clock in sync). Missed the secret? **Rotate secret** in Settings →
+   Integrations shows a new one.
 
 Workflow 02 only reads public websites: it refuses hosts that resolve to private or internal addresses
 (localhost, Docker service names, 10.x, 192.168.x, cloud metadata) and doesn't follow redirects, because
@@ -122,9 +124,21 @@ international format (default country from Settings), duplicates matched by emai
 `meeting.created`. Payload:
 
 ```json
-{ "event": "lead.created", "sentAt": "2026-10-29T09:00:00.000Z",
+{ "id": "cmh…", "event": "lead.created", "sentAt": "2026-10-29T09:00:00.000Z", "attempt": 1,
   "data": { "lead": { "id": "…", "name": "…", "website": "…", "url": "http://localhost:3000/leads/…" }, "source": "OpenStreetMap" } }
 ```
+
+Headers: `X-LeadFlow-Event`, `X-LeadFlow-Delivery` (= `id`), and `X-LeadFlow-Signature` when a signing
+secret exists (HMAC-SHA256 of the exact body).
+
+**Delivery and retries.** Every event is stored first (`WebhookDelivery` table) and sent right away.
+If n8n is down or answers with a non-2xx status, the worker retries it after 1 min, 5 min, 30 min,
+2 h and 6 h. `id` stays the same across retries (deduplicate on it); `sentAt` and `attempt` are fresh on
+each try. After the last attempt the event is marked failed and shown in Settings → Integrations for
+7 days. Retries need the worker running.
+
+`meeting.created` carries `lead`, `leadId`, `meetingId`, `startsAt` and `location` whether the meeting
+was logged in the app or through the API.
 
 ## Finding leads — keep it legal and free
 

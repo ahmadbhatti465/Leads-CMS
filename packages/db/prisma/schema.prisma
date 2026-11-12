@@ -142,6 +142,8 @@ model User {
   name         String?
   passwordHash String
   role         Role     @default(OWNER)
+  // Bumped on password change: sessions signed with an older value stop working.
+  sessionVersion Int    @default(0)
   createdAt    DateTime @default(now())
   updatedAt    DateTime @updatedAt
 
@@ -161,6 +163,7 @@ model User {
   importJobs              ImportJob[]
   importPresets           ImportMappingPreset[]
   aiUsage                 AiUsageLog[]
+  webhookDeliveries       WebhookDelivery[]
 }
 
 model Settings {
@@ -199,6 +202,7 @@ model Settings {
   defaultModels    Json       @default("{}") // { OPENAI: "...", GEMINI: "...", ANTHROPIC: "..." }
   agentOverrides   Json       @default("{}") // { script_writer: { provider, model }, ... }
   monthlyBudgetUsd Decimal?   @db.Decimal(10, 2)
+  budgetHardStop   Boolean    @default(false) // refuse AI calls once the monthly budget is spent
 
   // Notifications
   telegramTokenEnc   String?
@@ -496,7 +500,8 @@ model Task {
   leadId       String?
   lead         Lead?               @relation(fields: [leadId], references: [id], onDelete: Cascade)
   enrollmentId String?
-  enrollment   SequenceEnrollment? @relation(fields: [enrollmentId], references: [id], onDelete: Cascade)
+  // SetNull: deleting a sequence keeps its tasks as history.
+  enrollment   SequenceEnrollment? @relation(fields: [enrollmentId], references: [id], onDelete: SetNull)
   stepId       String?
   step         SequenceStep?       @relation(fields: [stepId], references: [id], onDelete: SetNull)
   type         TaskType
@@ -667,6 +672,24 @@ model AiUsageLog {
   updatedAt    DateTime @updatedAt
 
   @@index([userId, createdAt])
+}
+
+/// Outgoing webhook events (outbox). Delivered right away; failures are retried by the worker with
+/// back-off. Delivered rows are deleted; rows that ran out of attempts stay as FAILED for a week.
+model WebhookDelivery {
+  id            String   @id @default(cuid())
+  userId        String
+  user          User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  event         String
+  data          Json
+  status        String   @default("PENDING") // PENDING | FAILED
+  attempts      Int      @default(0)
+  lastError     String?
+  nextAttemptAt DateTime @default(now())
+  createdAt     DateTime @default(now())
+  updatedAt     DateTime @updatedAt
+
+  @@index([status, nextAttemptAt])
 }
 
 model Deal {

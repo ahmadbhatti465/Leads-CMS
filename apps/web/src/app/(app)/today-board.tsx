@@ -37,6 +37,7 @@ import {
 import { Input } from "@/components/ui/input";
 import { toastResult } from "@/lib/toast-result";
 import { cn } from "@/lib/utils";
+import { safeHref } from "@/lib/safe-href";
 
 export type TodayTask = {
   id: string;
@@ -250,8 +251,8 @@ export function TodayBoard({
                 <Link href={`/leads/${m.leadId}`} className="hover:underline">
                   {m.leadName}
                 </Link>
-                {m.location?.startsWith("http") && (
-                  <a href={m.location} target="_blank" rel="noreferrer" className="text-primary hover:underline">
+                {safeHref(m.location) && (
+                  <a href={safeHref(m.location)!} target="_blank" rel="noreferrer" className="text-primary hover:underline">
                     Join
                   </a>
                 )}

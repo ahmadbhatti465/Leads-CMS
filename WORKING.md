@@ -138,10 +138,19 @@ nobody can claim the owner account first. (Alternatively `npm run db:seed` creat
 **Login.** Auth.js (next-auth v5) with an email + password credentials provider
 (`apps/web/src/auth.ts`). Sessions are signed JWT cookies. Wrong passwords take the same time as
 unknown emails, so the login can't be used to discover which emails exist. Failed logins are
-counted in memory (`src/lib/rate-limit.ts`): 5 per account or 20 per IP (first `X-Forwarded-For`
-address) within 15 minutes, then sign-in is refused with *"Too many failed attempts"* until the
-window ends; a correct password clears the account's counter. The password can be changed in
-Settings → Profile → Password (current password required).
+counted in memory (`src/lib/rate-limit.ts`): 5 per account *from one IP*, or 20 from one IP in total,
+within 15 minutes; then that IP is refused with *"Too many failed attempts"* until the window ends.
+Counting per account + IP means a stranger who knows the owner's email can only lock out their own
+address, never the owner; a correct password clears that pair's counter. The client IP is the
+`X-Forwarded-For` entry added by the last trusted proxy (`TRUSTED_PROXY_HOPS`, default 1 = Caddy);
+entries further left are client-supplied and ignored.
+
+**Sessions and password changes.** The JWT carries the user's `sessionVersion` from sign-in.
+`getUserId()` / `requireUserId()` (`src/lib/session.ts`) compare it with `User.sessionVersion` on every
+request. Changing the password (Settings → Profile → Password, current password required) increments
+it, which invalidates every session issued before — other browsers and any stolen cookie are signed
+out — and then signs the current browser in again with the new password. `/login` uses
+`getUserId()` too, so a revoked session isn't bounced back into the app.
 
 **Protection layers**
 - `src/proxy.ts` redirects signed-out visitors to `/login` (a fast first check).
@@ -159,9 +168,20 @@ Settings → Profile → Password (current password required).
   (`_PinnedBackend` in `fetch.py`) resolves, checks and connects to that address, so a domain
   can't pass the check and then re-resolve to an internal IP (DNS rebinding). TLS still verifies the
   certificate for the real hostname.
-- Lighthouse's Chrome follows redirects itself, so its final URL is checked afterwards and the
-  result discarded if it landed on a private address. In Docker the AI service sits on its own
-  network (`agents`: only Postgres and the web app), so Chrome can't reach Redis or n8n at all.
+- Lighthouse's Chrome resolves hostnames itself, so the audited host is pinned to the public address
+  that just passed the check (`--host-resolver-rules`, `audit/lighthouse.py`), its final URL is checked
+  afterwards and the result discarded if it landed on a private address. Subresources and redirects
+  to *other* hosts are contained by Docker: the AI service sits on its own network (`agents`: only
+  Postgres and the web app), runs as a non-root user, and logs in to Postgres as `leadflow_agents`,
+  which can only read interactions, write their embeddings and own the `langgraph` schema
+  (created by `packages/db/prisma/agents-role.ts` when the web container starts). Running the AI
+  service outside Docker (`npm run agents`) doesn't have that containment.
+- Links that come from outside data (scanned websites, booking webhooks, AI output) are rendered only
+  if they are `http(s)` (`src/lib/safe-href.ts`); URL fields in forms accept only `http(s)` too.
+- Integration API errors return only messages written for users (`PublicError`, `AgentsError` in
+  `src/lib/errors.ts`); anything else is logged and replaced with a generic message.
+- The YouTube Data API key is sent as an `X-Goog-Api-Key` header, never in a URL, and the AI
+  service doesn't log request URLs (httpx logging is set to warnings only).
 - Every AI prompt ends with a rule that website text, replies and screenshots are data, not
   instructions (`UNTRUSTED_RULE` in `apps/agents/app/prompts.py`). Nothing is ever sent
   automatically, so the worst a crafted reply can do is mislabel itself.
@@ -331,9 +351,14 @@ as rules.
   "Re-run" / "Regenerate anyway" bypass the cache.
 - Prompts are compact: lead, research and audit are condensed into short context blocks
   (`app/context.py`); history is trimmed to a character budget.
-- **Budget:** set a monthly budget in Settings. Spend is summed from `AiUsageLog`; when it's
-  exceeded you get a one-time notification per month and a warning on AI runs. It's a soft limit —
-  AI keeps working.
+- **Budget:** set a monthly budget in Settings → AI. Spend is summed from `AiUsageLog`; when it's
+  exceeded you get a one-time notification per month and a warning on AI runs. By default it's a
+  soft limit. Turn on **Stop AI at the budget** and `resolveProviders()` (the one place every AI call
+  gets its keys) refuses with *"Monthly AI budget reached"* (`assertWithinBudget` in
+  `src/lib/ai/usage.ts`) until next month; audits still run their free checks without the AI summary,
+  and automatic AI drafts record the refusal on the task instead of calling the provider.
+- **Script versions** are numbered under a per-lead Postgres advisory lock (`src/lib/script-version.ts`),
+  so two saves at once (two tabs, an AI run and a manual edit) never get the same version.
 
 ### 6.6 Website audit (free)
 
@@ -448,6 +473,10 @@ worker sorts leads in two passes (`src/lib/triage.ts`, pure rules in `triage-rul
    notification linking to its Audit tab (`/leads/{id}?tab=audit`).
 
 Audit caching respects depth: a recent *quick* audit never stands in when you ask for a full one.
+
+An audit whose run died with the process (restart, deploy, crash) would stay "running" forever, so each
+triage tick first marks audits still RUNNING/PENDING after 15 minutes as failed
+(`failStaleAudits()` in `src/lib/triage.ts`) — run them again from the Audit tab.
 On the Audit tab a quick result is labelled, and the button reads **Run full audit**.
 
 ## 7. Scripts and templates
@@ -490,6 +519,14 @@ Day 7 call → Day 14 breakup email.
 **Enrolling:** from the leads table (select → **Add to sequence**) or a lead's page.
 `enrollLeads()` (`src/lib/sequences/engine.ts`) skips leads already in the sequence and anyone
 on the do-not-contact list, creates a `SequenceEnrollment`, and sets the first step's due time.
+
+**Editing a sequence leads are already in.** Enrollments keep their place *by step*, not by
+position (`remapStepIndex` in `src/lib/sequences/remap.ts`, unit-tested): delete or reorder steps and
+each lead continues with the same step; if their current step was deleted they continue with the next
+surviving one (its open task is skipped and the next step becomes due); steps inserted *before* their
+position aren't sent to them. Step ids sent by the browser are only honoured if they belong to the
+sequence being saved. Deleting a sequence skips its open tasks but keeps all its tasks as history
+(`Task.enrollment` is `SET NULL`).
 
 ### 8.2 Scheduling rules
 
@@ -551,6 +588,11 @@ answering) before it starts.
    - **advances the sequence** and schedules the next step (`advanceEnrollment()`), updating the
      lead's next follow-up date — or completes the sequence after the last step;
    - warns if you've passed your daily email limit (to protect your inbox from spam flags).
+   - The task is claimed first, inside the same transaction (`status` OPEN/SNOOZED → DONE), so a
+     double click or a second tab gets *"This task was already completed or skipped"* instead of
+     logging twice and advancing the sequence by two steps. **Skip** and **Snooze** use the same
+     check (a finished task can't be snoozed back to life), and a task must belong to the lead it's
+     logged against. An AI draft that finishes after the task was closed is discarded.
 
 Calls, Looms and DMs use the same composer: log the call outcome, paste the Loom link, or pick
 the DM platform and open the profile.
@@ -647,7 +689,10 @@ ready, today's meetings, and yesterday's touches and replies. Sent once per day 
   installed, otherwise the one inside the Postgres container), newest 14 kept, **Back up now**
   button. The database password reaches `pg_dump` through `PGPASSWORD`, never the command line,
   and dumps are written with owner-only permissions (`0600`, folder `0700`; no effect on Windows).
-  Restore with
+  With `BACKUP_ENCRYPTION_KEY` set, the gzip stream is encrypted with AES-256-GCM
+  (`src/lib/backup-crypto.ts`; file `….sql.gz.enc` = `LFBK1` + IV + ciphertext + tag) and
+  `node scripts/decrypt-backup.mjs <file>` turns it back into a `.sql.gz` (refusing a wrong key or a
+  modified file). Restore with
   `gunzip -c backups/<file>.sql.gz | docker compose exec -T postgres psql -U leadflow -d leadflow`.
 - **Export all data** (`/api/export-all`): everything as one JSON file — never includes password
   hashes, API keys, bot tokens, the webhook signing secret or the integration token hash. Leads alone can be exported as CSV.
@@ -771,8 +816,14 @@ move to Call Booked, pause sequences). Full reference: `integrations/n8n/README.
 **Webhook events** (`emitEvent` in `src/lib/integrations.ts`): `lead.created`,
 `lead.stage_changed`, `lead.won`, `reply.received`, `reply.classified`, `task.due`,
 `meeting.created`. Only ticked events are sent, to one URL, as
-`{ event, sentAt, data }` with `X-LeadFlow-Event` and `X-LeadFlow-Signature: sha256=<HMAC of raw
-body>`. Sending is fire-and-forget with a 10 s timeout, so a down n8n never breaks the app. Events
+`{ id, event, sentAt, attempt, data }` with `X-LeadFlow-Event`, `X-LeadFlow-Delivery` (= `id`) and
+`X-LeadFlow-Signature: sha256=<HMAC of raw body>`. Each event is first written to the
+`WebhookDelivery` outbox, then sent right away with a 10 s timeout, so a down n8n never breaks the
+app. A failed attempt (network error or non-2xx) is retried by the worker's minute tick
+(`retryWebhooks`) after 1 min, 5 min, 30 min, 2 h and 6 h; rows are claimed before sending so
+nothing goes out twice, delivered rows are deleted, and events that ran out of attempts stay as
+FAILED for 7 days and are listed in Settings → Integrations. `id` is stable across retries and
+`sentAt` is fresh on each attempt, which lets receivers drop duplicates and replays. Events
 are emitted from lead create/import, stage changes, quick-log replies and meetings, reply
 classification and the worker's due-task check. Events raised inside a database transaction are
 held back until it commits: write such transactions with `transaction()` from
@@ -780,7 +831,8 @@ held back until it commits: write such transactions with `transaction()` from
 `emitSoon` fills and that is dropped on rollback), so n8n never hears about a change that didn't happen.
 
 **Webhook authentication in n8n.** Workflow 02 recomputes the HMAC with `LEADFLOW_WEBHOOK_SECRET`
-and ignores unsigned or forged events; workflow 04 only accepts bookings whose URL carries
+and ignores unsigned or forged events, events whose `sentAt` is over 10 minutes old, and `id`s it
+already handled (kept for a day in the workflow's static data); workflow 04 only accepts bookings whose URL carries
 `?token=<BOOKING_WEBHOOK_TOKEN>`. Both fail closed when their secret isn't set. Workflow 02's email
 finder resolves the lead's host first and skips private/internal addresses and single-label names,
 and doesn't follow redirects (lead websites come from public, editable sources). The Code nodes

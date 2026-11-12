@@ -1,5 +1,6 @@
 import "server-only";
 import { prisma, type Prisma, type TaskType } from "@leadflow/db";
+import { PublicError } from "@/lib/errors";
 import { loadSettings } from "@/lib/settings";
 import { fillTemplate, valuesForLead } from "@/lib/templates";
 import { addDays, pickVariant, stepDueAt, type WorkHours } from "./schedule";
@@ -30,8 +31,8 @@ export async function enrollLeads(userId: string, sequenceId: string, leadIds: s
     prisma.sequence.findFirst({ where: { id: sequenceId, userId }, include: { steps: { orderBy: { order: "asc" } } } }),
     loadSettings(userId),
   ]);
-  if (!sequence) throw new Error("Sequence not found");
-  if (!sequence.steps.length) throw new Error("This sequence has no steps yet");
+  if (!sequence) throw new PublicError("Sequence not found");
+  if (!sequence.steps.length) throw new PublicError("This sequence has no steps yet");
 
   const leads = await prisma.lead.findMany({
     where: { id: { in: leadIds }, userId, deletedAt: null },

@@ -2,9 +2,11 @@
 
 import { revalidatePath } from "next/cache";
 import { z } from "zod";
-import { prisma } from "@leadflow/db";
+import { prisma, type Prisma } from "@leadflow/db";
 import { fail, firstIssue, type ActionResult } from "@/lib/action-result";
+import { publicMessage } from "@/lib/errors";
 import { enrollLeads, haltLeadSequences, resumeEnrollment } from "@/lib/sequences/engine";
+import { remapStepIndex } from "@/lib/sequences/remap";
 import { requireUserId } from "@/lib/session";
 
 const stepSchema = z.object({
@@ -50,10 +52,17 @@ export async function saveSequence(id: string | null, input: SequenceInput): Pro
     } else {
       seqId = (await tx.sequence.create({ data: { ...meta, userId } })).id;
     }
-    const keepIds = steps.map((s) => s.id).filter(Boolean) as string[];
+    const oldSteps = id ? await tx.sequenceStep.findMany({ where: { sequenceId: seqId }, orderBy: { order: "asc" }, select: { id: true } }) : [];
+    const oldIds = oldSteps.map((s) => s.id);
+    // A step id from the browser only counts if it belongs to *this* sequence (and only once); anything
+    // else becomes a new step, so a request can never edit another sequence's steps.
+    const claimed = new Set<string>();
+    const ownIds = steps.map((s) => (s.id && oldIds.includes(s.id) && !claimed.has(s.id) ? (claimed.add(s.id), s.id) : null));
+    const keepIds = ownIds.filter((x): x is string => !!x);
     await tx.sequenceStep.deleteMany({ where: { sequenceId: seqId, id: { notIn: keepIds } } });
     // Two passes so reordering never collides with the (sequenceId, order) unique index.
     await tx.sequenceStep.updateMany({ where: { sequenceId: seqId }, data: { order: { increment: 1000 } } });
+    const newIds: string[] = [];
     for (const [order, s] of steps.entries()) {
       const data = {
         order,
@@ -64,9 +73,15 @@ export async function saveSequence(id: string | null, input: SequenceInput): Pro
         templateBId: s.mode === "TEMPLATE" ? s.templateBId : null,
         instruction: s.instruction || null,
       };
-      if (s.id && keepIds.includes(s.id)) await tx.sequenceStep.update({ where: { id: s.id }, data });
-      else await tx.sequenceStep.create({ data: { ...data, sequenceId: seqId } });
+      const stepId = ownIds[order];
+      if (stepId) {
+        await tx.sequenceStep.update({ where: { id: stepId }, data });
+        newIds.push(stepId);
+      } else {
+        newIds.push((await tx.sequenceStep.create({ data: { ...data, sequenceId: seqId } })).id);
+      }
     }
+    if (oldIds.length) await remapEnrollments(tx, seqId, oldIds, newIds);
     return seqId;
   });
 
@@ -75,11 +90,43 @@ export async function saveSequence(id: string | null, input: SequenceInput): Pro
   return { ok: true, message: "Sequence saved", data: { id: sequenceId } };
 }
 
+/**
+ * Leads already in the sequence keep their place by step (an index would shift when steps are deleted or
+ * reordered). If the step they were on was deleted, its open task is skipped and the next one becomes due.
+ */
+async function remapEnrollments(tx: Prisma.TransactionClient, sequenceId: string, oldIds: string[], newIds: string[]) {
+  const now = new Date();
+  const enrollments = await tx.sequenceEnrollment.findMany({
+    where: { sequenceId, status: { in: ["ACTIVE", "PAUSED"] } },
+    select: { id: true, status: true, currentStep: true },
+  });
+  for (const e of enrollments) {
+    const currentId = oldIds[e.currentStep];
+    const currentDeleted = !!currentId && !newIds.includes(currentId);
+    let wakeUp = false;
+    if (currentDeleted) {
+      const { count } = await tx.task.updateMany({
+        where: { enrollmentId: e.id, status: { in: ["OPEN", "SNOOZED"] } },
+        data: { status: "SKIPPED", completedAt: now },
+      });
+      wakeUp = count > 0 && e.status === "ACTIVE";
+    }
+    const next = remapStepIndex(oldIds, e.currentStep, newIds);
+    if (next !== e.currentStep || wakeUp) {
+      await tx.sequenceEnrollment.update({ where: { id: e.id }, data: { currentStep: next, ...(wakeUp ? { nextRunAt: now } : {}) } });
+    }
+  }
+}
+
 export async function deleteSequence(id: string): Promise<ActionResult> {
   const userId = await requireUserId();
   await prisma.$transaction(async (tx) => {
     const enrollments = await tx.sequenceEnrollment.findMany({ where: { sequenceId: id, sequence: { userId } }, select: { id: true } });
-    await tx.task.updateMany({ where: { enrollmentId: { in: enrollments.map((e) => e.id) }, status: { in: ["OPEN", "SNOOZED"] } }, data: { status: "SKIPPED" } });
+    // Open steps are skipped; all tasks stay as history (Task.enrollment is SET NULL on delete).
+    await tx.task.updateMany({
+      where: { enrollmentId: { in: enrollments.map((e) => e.id) }, status: { in: ["OPEN", "SNOOZED"] } },
+      data: { status: "SKIPPED", completedAt: new Date() },
+    });
     await tx.sequence.deleteMany({ where: { id, userId } });
   });
   revalidatePath("/sequences");
@@ -103,7 +150,7 @@ export async function enrollInSequence(sequenceId: string, leadIds: string[]): P
       message: `Added ${enrolled} lead${enrolled === 1 ? "" : "s"}${skipped ? ` · skipped ${skipped} (already in it or do-not-contact)` : ""}. The first step shows up on Today when it's due.`,
     };
   } catch (err) {
-    return fail(err instanceof Error ? err.message : "Couldn't enroll");
+    return fail(publicMessage(err, "Couldn't enroll", "[sequences]"));
   }
 }
 

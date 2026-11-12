@@ -13,6 +13,7 @@
     "migrate": "prisma migrate dev",
     "deploy": "prisma migrate deploy",
     "seed": "tsx prisma/seed.ts",
+    "agents-role": "tsx prisma/agents-role.ts",
     "studio": "prisma studio",
     "typecheck": "tsc --noEmit"
   },

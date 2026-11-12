@@ -5,6 +5,7 @@ import { z } from "zod";
 import { prisma, type Prisma } from "@leadflow/db";
 import { fail, firstIssue, type ActionResult } from "@/lib/action-result";
 import { getSettings, requireUserId } from "@/lib/session";
+import { nextScriptVersion } from "@/lib/script-version";
 import { fillTemplate, valuesForLead } from "@/lib/templates";
 
 async function ownedScript(userId: string, scriptId: string) {
@@ -27,23 +28,20 @@ export async function saveScriptEdit(scriptId: string, input: z.input<typeof edi
   const content = { ...(script.content as Record<string, unknown>), subjects: parsed.data.subjects.filter(Boolean), body: parsed.data.body };
 
   if (parsed.data.asNewVersion) {
-    const latest = await prisma.script.findFirst({
-      where: { leadId: script.leadId, kind: script.kind, sequence: script.sequence },
-      orderBy: { version: "desc" },
-      select: { version: true },
-    });
-    await prisma.script.create({
-      data: {
-        leadId: script.leadId,
-        kind: script.kind,
-        sequence: script.sequence,
-        title: script.title,
-        tone: script.tone,
-        language: script.language,
-        version: (latest?.version ?? 0) + 1,
-        content: content as Prisma.InputJsonValue,
-        provider: "manual edit",
-      },
+    await prisma.$transaction(async (tx) => {
+      await tx.script.create({
+        data: {
+          leadId: script.leadId,
+          kind: script.kind,
+          sequence: script.sequence,
+          title: script.title,
+          tone: script.tone,
+          language: script.language,
+          version: await nextScriptVersion(tx, script.leadId, script.kind, script.sequence),
+          content: content as Prisma.InputJsonValue,
+          provider: "manual edit",
+        },
+      });
     });
   } else {
     await prisma.script.update({ where: { id: scriptId }, data: { content: content as Prisma.InputJsonValue } });
@@ -83,21 +81,18 @@ export async function scriptFromTemplate(leadId: string, templateId: string): Pr
   const values = valuesForLead(lead, settings, audit?.hook);
   const body = fillTemplate(template.body, values);
   const subject = template.subject ? fillTemplate(template.subject, values) : null;
-  const latest = await prisma.script.findFirst({
-    where: { leadId, kind: template.kind, sequence: null },
-    orderBy: { version: "desc" },
-    select: { version: true },
-  });
-  await prisma.script.create({
-    data: {
-      leadId,
-      kind: template.kind,
-      version: (latest?.version ?? 0) + 1,
-      title: template.name,
-      language: template.language,
-      content: { subjects: subject ? [subject.text] : [], body: body.text, data: { templateId } },
-      provider: "template",
-    },
+  await prisma.$transaction(async (tx) => {
+    await tx.script.create({
+      data: {
+        leadId,
+        kind: template.kind,
+        version: await nextScriptVersion(tx, leadId, template.kind, null),
+        title: template.name,
+        language: template.language,
+        content: { subjects: subject ? [subject.text] : [], body: body.text, data: { templateId } },
+        provider: "template",
+      },
+    });
   });
   revalidatePath(`/leads/${leadId}`);
   const missing = [...new Set([...body.missing, ...(subject?.missing ?? [])])];

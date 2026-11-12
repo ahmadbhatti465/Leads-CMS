@@ -16,6 +16,7 @@ import { Textarea } from "@/components/ui/textarea";
 import { CALL_OUTCOMES } from "@/lib/leads/schemas";
 import { composeEmailBody, gmailComposeUrl, MAX_COMPOSE_URL, mailtoUrl } from "@/lib/email-compose";
 import { cn } from "@/lib/utils";
+import { safeHref } from "@/lib/safe-href";
 
 type Info = NonNullable<Awaited<ReturnType<typeof composerInfo>>>;
 export type ComposerChannel = "email" | "dm" | "call" | "loom";
@@ -149,9 +150,9 @@ export function Composer({ leadId, channel, subjects = [], body: initialBody, ta
               ))}
             </NativeSelect>
           </FormField>
-          {profile && (
+          {profile && safeHref(profile.url) && (
             <Button variant="outline" asChild>
-              <a href={profile.url} target="_blank" rel="noreferrer">
+              <a href={safeHref(profile.url)!} target="_blank" rel="noreferrer">
                 <SocialIcon platform={profile.platform} className="size-5" /> Open profile <ExternalLink />
               </a>
             </Button>

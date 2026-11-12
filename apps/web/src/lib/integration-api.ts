@@ -1,6 +1,7 @@
 import "server-only";
 import { NextResponse } from "next/server";
 import type { z } from "zod";
+import { publicMessage } from "@/lib/errors";
 import { userIdFromToken } from "@/lib/integrations";
 
 type Handler<T> = (ctx: { userId: string; body: T; req: Request }) => Promise<Response>;
@@ -31,8 +32,7 @@ export function integrationRoute<S extends z.ZodType>(schema: S | null, handler:
     try {
       return await handler({ userId, body: body as z.infer<S>, req });
     } catch (err) {
-      console.error("[integrations]", err);
-      return NextResponse.json({ error: err instanceof Error ? err.message : "Internal error" }, { status: 500 });
+      return NextResponse.json({ error: publicMessage(err, "Internal error — see the LeadFlow server log.", "[integrations]") }, { status: 500 });
     }
   };
 }

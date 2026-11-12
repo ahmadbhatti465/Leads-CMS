@@ -15,6 +15,7 @@ import { useAgentTask } from "@/hooks/use-agent-task";
 import { PLATFORM_LABEL, SOCIAL_PLATFORMS, type SocialIssue, type SocialMetrics, type SocialPlatformKey } from "@/lib/social";
 import { cn } from "@/lib/utils";
 import { AiBadge, ProgressLog } from "./ai-ui";
+import { safeHref } from "@/lib/safe-href";
 
 export type SocialAuditView = {
   id: string;
@@ -161,9 +162,9 @@ function AuditForm({ leadId, profile, hasYoutubeKey, onDone }: { leadId: string;
         <Label htmlFor={`url-${profile.platform}`}>Profile link</Label>
         <div className="flex gap-2">
           <Input id={`url-${profile.platform}`} value={url} onChange={(e) => setUrl(e.target.value)} placeholder="https://…" />
-          {url && (
+          {safeHref(url) && (
             <Button variant="outline" size="sm" asChild>
-              <a href={url} target="_blank" rel="noreferrer">
+              <a href={safeHref(url)!} target="_blank" rel="noreferrer">
                 Open <ExternalLink />
               </a>
             </Button>
@@ -274,7 +275,7 @@ function PlatformCard({ leadId, profile, audit, hasYoutubeKey }: { leadId: strin
         </CardTitle>
         <CardDescription className="truncate">
           {url ? (
-            <a href={url} target="_blank" rel="noreferrer" className="hover:underline">
+            <a href={safeHref(url) ?? undefined} target="_blank" rel="noreferrer" className="hover:underline">
               {url}
             </a>
           ) : (

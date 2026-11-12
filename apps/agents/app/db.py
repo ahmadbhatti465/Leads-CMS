@@ -25,8 +25,12 @@ async def open_pools() -> tuple[AsyncConnectionPool | None, AsyncConnectionPool 
     if not get_settings().database_url:
         return None, None
     # Keep LangGraph's tables in their own schema so they never clash with Prisma migrations.
+    # In Docker the restricted agents role can't create schemas; the web container creates it for us
+    # (packages/db/prisma/agents-role.ts), so only create it when it's missing.
     async with await psycopg.AsyncConnection.connect(_conninfo(), autocommit=True) as conn:
-        await conn.execute(f'CREATE SCHEMA IF NOT EXISTS "{CHECKPOINT_SCHEMA}"')
+        found = await (await conn.execute("SELECT 1 FROM pg_namespace WHERE nspname = %s", (CHECKPOINT_SCHEMA,))).fetchone()
+        if not found:
+            await conn.execute(f'CREATE SCHEMA IF NOT EXISTS "{CHECKPOINT_SCHEMA}"')
     _app_pool = AsyncConnectionPool(
         _conninfo(), min_size=1, max_size=5, open=False, kwargs={"autocommit": True, "row_factory": dict_row}
     )

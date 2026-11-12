@@ -10,6 +10,7 @@ import subprocess
 import tempfile
 from pathlib import Path
 from typing import Any
+from urllib.parse import urlparse
 
 from .. import fetch
 from ..config import ROOT, get_settings
@@ -73,7 +74,20 @@ def summarize(report: dict[str, Any]) -> dict[str, Any]:
     }
 
 
-def _run_sync(url: str, form_factor: str, timeout: int) -> dict[str, Any]:
+def host_pin_rule(host: str, addresses: list[str]) -> str:
+    """Chrome --host-resolver-rules value that sends `host` to the address we already checked."""
+    ipv4 = [a for a in addresses if ":" not in a]
+    addr = ipv4[0] if ipv4 else f"[{addresses[0].split('%')[0]}]"
+    return f"MAP {host} {addr}"
+
+
+def chrome_flags(pin_rule: str | None) -> str:
+    flags = "--headless=new --no-sandbox --disable-gpu --disable-dev-shm-usage"
+    # Quoted: Lighthouse parses this string with yargs and hands each flag to Chrome as one argument.
+    return f'{flags} --host-resolver-rules="{pin_rule}"' if pin_rule else flags
+
+
+def _run_sync(url: str, form_factor: str, timeout: int, pin_rule: str | None = None) -> dict[str, Any]:
     cmd = lighthouse_command()
     if not cmd:
         raise RuntimeError("Lighthouse is not installed (run `npm install` in apps/agents/lighthouse).")
@@ -86,7 +100,7 @@ def _run_sync(url: str, form_factor: str, timeout: int) -> dict[str, Any]:
             f"--output-path={out}",
             "--quiet",
             f"--only-categories={','.join(CATEGORIES)}",
-            "--chrome-flags=--headless=new --no-sandbox --disable-gpu --disable-dev-shm-usage",
+            f"--chrome-flags={chrome_flags(pin_rule)}",
             "--max-wait-for-load=45000",
         ]
         if form_factor == "desktop":
@@ -104,9 +118,20 @@ def _run_sync(url: str, form_factor: str, timeout: int) -> dict[str, Any]:
 
 
 async def run_lighthouse(url: str, form_factor: str) -> dict[str, Any]:
-    """Runs in a worker thread (works with any asyncio event loop, incl. Windows selector loops)."""
+    """Runs in a worker thread (works with any asyncio event loop, incl. Windows selector loops).
+
+    Chrome resolves hostnames itself, outside our SSRF guard. So the page's host is pinned to the public
+    address we just checked (a DNS answer that changes in between — rebinding — can't point Chrome at an
+    internal host), and the final URL is checked afterwards. Subresources and redirects to *other* hosts
+    are only contained by the agents container's Docker network: run the AI service in Docker when
+    auditing untrusted sites from a machine on a private network.
+    """
     timeout = get_settings().lighthouse_timeout_s
-    summary = await asyncio.to_thread(_run_sync, url, form_factor, timeout)
+    pin_rule = None
+    host = urlparse(url).hostname
+    if host and not get_settings().allow_private_urls:
+        pin_rule = host_pin_rule(host, await fetch.public_addresses(host))
+    summary = await asyncio.to_thread(_run_sync, url, form_factor, timeout, pin_rule)
     # Chrome follows redirects itself, outside our per-hop check: drop results that ended up on a
     # private address. (Subresources are contained by the agents container's Docker network.)
     if summary.get("final_url"):

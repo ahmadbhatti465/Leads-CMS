@@ -36,6 +36,10 @@ from .schemas import (
 )
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
+# httpx logs every request URL at INFO. Those URLs can carry query-string secrets of third-party APIs and
+# the addresses of every site audited, so only its warnings are kept.
+for noisy in ("httpx", "httpcore"):
+    logging.getLogger(noisy).setLevel(logging.WARNING)
 log = logging.getLogger("leadflow.agents")
 
 

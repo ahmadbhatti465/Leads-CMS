@@ -5,24 +5,24 @@ import { prisma } from "@leadflow/db";
 import { auth } from "@/auth";
 import { loadSettings } from "@/lib/settings";
 
-/** Returns the signed-in user's id, or redirects to /login. Use in pages and server actions. */
-export const requireUserId = cache(async (): Promise<string> => {
-  const session = await auth();
-  const id = session?.user?.id;
-  if (!id) redirect("/login");
-  // The JWT may outlive the user row (e.g. after a DB reset).
-  const exists = await prisma.user.findUnique({ where: { id }, select: { id: true } });
-  if (!exists) redirect("/login");
-  return id;
-});
-
-/** Same as requireUserId but returns null instead of redirecting (for route handlers). */
+/**
+ * The signed-in user's id if the session is still valid, else null. The JWT may outlive the user row
+ * (e.g. after a DB reset), and a password change invalidates every session issued before it.
+ */
 export const getUserId = cache(async (): Promise<string | null> => {
   const session = await auth();
   const id = session?.user?.id;
   if (!id) return null;
-  const exists = await prisma.user.findUnique({ where: { id }, select: { id: true } });
-  return exists ? id : null;
+  const user = await prisma.user.findUnique({ where: { id }, select: { id: true, sessionVersion: true } });
+  if (!user || user.sessionVersion !== (session.sessionVersion ?? 0)) return null;
+  return user.id;
+});
+
+/** Returns the signed-in user's id, or redirects to /login. Use in pages and server actions. */
+export const requireUserId = cache(async (): Promise<string> => {
+  const id = await getUserId();
+  if (!id) redirect("/login");
+  return id;
 });
 
 /** Loads the user's settings row, creating it with defaults on first access. */

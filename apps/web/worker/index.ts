@@ -3,7 +3,8 @@
  *   npm run worker            (loads the repo-root .env)
  * Schedules:
  *   sequence-tick  every 5 min — create tasks for due sequence steps, queue AI drafts
- *   minute-tick    every 1 min — meeting reminders, due alerts, snooze wake-ups, morning digests
+ *   minute-tick    every 1 min — meeting reminders, due alerts, snooze wake-ups, morning digests,
+ *                                 webhook retries
  *   rescore        every 6 h   — recompute lead scores
  *   triage-tick    every 2 min — quick-audit new leads; strong ones get a full audit on the
  *                                 "leadflow-audit" queue (one at a time — Lighthouse is heavy)

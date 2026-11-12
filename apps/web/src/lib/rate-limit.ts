@@ -37,8 +37,21 @@ export class FailureLimiter {
   }
 }
 
-/** Client IP behind a reverse proxy (Caddy sets X-Forwarded-For). */
-export function clientIp(headers: Headers | undefined): string {
-  const forwarded = headers?.get("x-forwarded-for")?.split(",")[0]?.trim();
-  return forwarded || headers?.get("x-real-ip") || "unknown";
+/**
+ * Client IP behind a reverse proxy. Each proxy appends the address it received the request from to
+ * X-Forwarded-For, so only the last TRUSTED_PROXY_HOPS entries (default 1: Caddy) are trustworthy;
+ * anything further left was sent by the client and can be forged.
+ */
+export function clientIp(headers: Headers | undefined, hops = trustedHops()): string {
+  const chain = (headers?.get("x-forwarded-for") ?? "")
+    .split(",")
+    .map((s) => s.trim())
+    .filter(Boolean);
+  if (chain.length) return chain[Math.max(0, chain.length - hops)];
+  return headers?.get("x-real-ip")?.trim() || "unknown";
+}
+
+function trustedHops() {
+  const n = Number(process.env.TRUSTED_PROXY_HOPS ?? 1);
+  return Number.isInteger(n) && n >= 1 ? n : 1;
 }

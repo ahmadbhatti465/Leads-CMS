@@ -33,7 +33,7 @@ export async function revokeApiToken(): Promise<ActionResult> {
 }
 
 const webhookSchema = z.object({
-  url: z.union([z.literal(""), z.url("Enter a full URL, e.g. http://localhost:5678/webhook/leadflow")]),
+  url: z.union([z.literal(""), z.url({ protocol: /^https?$/, error: "Enter a full URL, e.g. http://localhost:5678/webhook/leadflow" })]),
   events: z.array(z.enum(Object.keys(WEBHOOK_EVENTS) as [string, ...string[]])),
 });
 
