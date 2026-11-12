@@ -7,6 +7,7 @@ import { fail, firstIssue, type ActionResult } from "@/lib/action-result";
 import { mergeLead, type ExistingLead, type LeadDraft } from "@/lib/leads/import";
 import { domainOf, firstNameOf, normalizeCountry, normalizeEmail, normalizePhone, normalizeUrl } from "@/lib/leads/normalize";
 import { addInteraction, addMissingSocials } from "@/lib/leads/service";
+import { publicMessage } from "@/lib/errors";
 import { getSettings, requireUserId } from "@/lib/session";
 import { rescoreLeads } from "@/lib/rescore";
 import { emitSoon, leadSummary, transaction } from "@/lib/integrations";
@@ -94,10 +95,18 @@ function sanitizeDraft(d: z.infer<typeof draftSchema>, defaultCountry: string): 
   };
 }
 
+const startImportSchema = z.object({
+  fileName: z.string().max(1000),
+  mapping: z.record(z.string().max(200), z.string().max(200)).refine((m) => Object.keys(m).length <= 500, "Too many columns"),
+  total: z.number().int().min(0).max(1_000_000),
+});
+
 export async function startImport(fileName: string, mapping: Record<string, string>, total: number): Promise<ActionResult<{ jobId: string }>> {
   const userId = await requireUserId();
+  const parsed = startImportSchema.safeParse({ fileName, mapping, total });
+  if (!parsed.success) return firstIssue(parsed.error);
   const job = await prisma.importJob.create({
-    data: { userId, fileName: fileName.slice(0, 200), mapping, total, status: "RUNNING" },
+    data: { userId, fileName: parsed.data.fileName.slice(0, 200), mapping: parsed.data.mapping, total: parsed.data.total, status: "RUNNING" },
   });
   return { ok: true, data: { jobId: job.id } };
 }
@@ -164,7 +173,7 @@ export async function importChunk(
         imported++;
       });
     } catch (err) {
-      failed.push({ row: item.row, error: err instanceof Error ? err.message : "Failed to save" });
+      failed.push({ row: item.row, error: publicMessage(err, "Failed to save", "[import]") });
     }
   }
 

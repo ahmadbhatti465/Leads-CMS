@@ -24,6 +24,11 @@ FROM base AS runner
 RUN apk add --no-cache postgresql17-client tzdata
 ENV NODE_ENV=production NEXT_TELEMETRY_DISABLED=1 PORT=3000 HOSTNAME=0.0.0.0
 COPY --from=build /app ./
+# Run as the image's unprivileged "node" user (uid 1000): this container holds the DB owner login,
+# ENCRYPTION_KEY and AUTH_SECRET. Next writes its cache under .next. On a Linux host the ./backups
+# folder must be writable by uid 1000.
+RUN mkdir -p /backups apps/web/.next/cache && chown -R node:node /backups apps/web/.next
+USER node
 EXPOSE 3000
 # Apply database migrations, (re)create the AI service's restricted DB login, then start the web server.
 # The worker overrides this command.

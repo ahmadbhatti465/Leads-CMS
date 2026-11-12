@@ -2,12 +2,9 @@ import { prisma } from "@leadflow/db";
 import { todayRange } from "@/lib/sequences/schedule";
 import { formatDate } from "@/lib/time";
 
-const MINUTE = 60_000;
-
 /** Morning digest text: what's due today, overdue, meetings, drafts, and yesterday's activity. */
 export async function buildDigest(userId: string, tz: string, now = new Date()) {
-  const { start, end } = todayRange(now, tz);
-  const yesterday = new Date(start.getTime() - 24 * 60 * MINUTE);
+  const { start, end, yesterdayStart: yesterday } = todayRange(now, tz);
   const [dueToday, overdue, meetings, drafts, sentYesterday, replies] = await Promise.all([
     prisma.task.findMany({
       where: { userId, status: { in: ["OPEN", "SNOOZED"] }, dueAt: { gte: start, lt: end } },

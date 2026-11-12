@@ -22,34 +22,45 @@ const connection = new IORedis(process.env.REDIS_URL ?? "redis://127.0.0.1:6379"
 const queue = new Queue(QUEUE, { connection });
 const AUDIT_QUEUE = "leadflow-audit";
 const auditQueue = new Queue(AUDIT_QUEUE, { connection });
-let triaging = false; // a slow tick must not overlap the next one
+// A slow tick must not overlap the next one (the worker runs two jobs at a time).
+const running = new Set<string>();
+async function once<T>(name: string, fn: () => Promise<T>): Promise<T | { skipped: true }> {
+  if (running.has(name)) return { skipped: true };
+  running.add(name);
+  try {
+    return await fn();
+  } finally {
+    running.delete(name);
+  }
+}
 
 const log = (...args: unknown[]) => console.log(new Date().toISOString(), "[worker]", ...args);
 
-async function handle(job: Job) {
+async function handle(job: Job): Promise<Record<string, unknown> | undefined> {
   switch (job.name) {
-    case "sequence-tick": {
-      const taskIds = await sequenceTick();
-      for (const taskId of taskIds) {
-        // BullMQ rejects ":" in custom job ids.
-        await queue.add("ai-draft", { taskId }, { jobId: `ai-draft-${taskId}`, attempts: 2, backoff: { type: "exponential", delay: 60_000 }, removeOnComplete: 500, removeOnFail: 500 });
-      }
-      if (taskIds.length) log(`queued ${taskIds.length} AI draft(s)`);
-      return { aiDrafts: taskIds.length };
-    }
+    case "sequence-tick":
+      return once("sequence-tick", async () => {
+        const taskIds = await sequenceTick();
+        for (const taskId of taskIds) {
+          // BullMQ rejects ":" in custom job ids.
+          await queue.add("ai-draft", { taskId }, { jobId: `ai-draft-${taskId}`, attempts: 2, backoff: { type: "exponential", delay: 60_000 }, removeOnComplete: 500, removeOnFail: 500 });
+        }
+        if (taskIds.length) log(`queued ${taskIds.length} AI draft(s)`);
+        return { aiDrafts: taskIds.length };
+      });
     case "minute-tick":
-      await minuteTick();
-      return {};
+      return once("minute-tick", async () => {
+        await minuteTick();
+        return {};
+      });
     case "backup": {
       const { file, bytes, removed } = await runBackup();
       return { file, kb: Math.round(bytes / 1024), removed: removed.length };
     }
     case "rescore":
       return { changed: await rescoreAll() };
-    case "triage-tick": {
-      if (triaging) return { skipped: true };
-      triaging = true;
-      try {
+    case "triage-tick":
+      return once("triage-tick", async () => {
         const { checked, failed, deep } = await triageTick();
         for (const d of deep) {
           // The fixed job id stops a lead being queued twice while it waits, but BullMQ also ignores the
@@ -60,10 +71,7 @@ async function handle(job: Job) {
           await auditQueue.add("deep-audit", d, { jobId, attempts: 1, removeOnComplete: 500, removeOnFail: 500 });
         }
         return { checked, failed, deepQueued: deep.length };
-      } finally {
-        triaging = false;
-      }
-    }
+      });
     case "deep-audit":
       return { score: await deepAudit(job.data.userId, job.data.leadId) };
     case "ai-draft": {
@@ -90,7 +98,7 @@ async function main() {
   const auditWorker = new Worker(AUDIT_QUEUE, handle, { connection, concurrency: 1 });
   for (const w of [worker, auditWorker]) {
     w.on("completed", (job) => {
-      const quiet = job.name === "minute-tick" || (job.name === "triage-tick" && !job.returnvalue?.checked);
+      const quiet = job.name === "minute-tick" || (job.name === "triage-tick" && !(job.returnvalue as { checked?: number } | undefined)?.checked);
       if (!quiet) log(`✓ ${job.name}`, JSON.stringify(job.returnvalue ?? {}));
     });
     w.on("failed", (job, err) => log(`✗ ${job?.name}`, err.message));
@@ -98,22 +106,32 @@ async function main() {
   log(`started — queue "${QUEUE}" on ${process.env.REDIS_URL ?? "redis://127.0.0.1:6379"}`);
 
   // Run a tick right away so a freshly started worker catches up immediately.
-  await queue.add("sequence-tick", {}, { removeOnComplete: 100 });
+  await queue.add("sequence-tick", {}, { jobId: "sequence-tick-startup", removeOnComplete: true, removeOnFail: true });
   await queue.add("rescore", {}, { removeOnComplete: 20 });
 
+  let stopping = false;
   const shutdown = async () => {
+    if (stopping) return;
+    stopping = true;
     log("shutting down…");
-    await worker.close();
-    await auditWorker.close();
-    await queue.close();
-    await auditQueue.close();
-    await connection.quit();
-    await prisma.$disconnect();
+    try {
+      await worker.close();
+      await auditWorker.close();
+      await queue.close();
+      await auditQueue.close();
+      await connection.quit();
+      await prisma.$disconnect();
+    } catch (err) {
+      log("shutdown error", err);
+    }
     process.exit(0);
   };
   process.on("SIGINT", shutdown);
   process.on("SIGTERM", shutdown);
 }
+
+// A stray rejection is logged, not fatal: the scheduled jobs keep running.
+process.on("unhandledRejection", (err) => log("unhandled rejection", err));
 
 main().catch((err) => {
   console.error(err);

@@ -2,6 +2,7 @@ import { NextResponse, type NextRequest } from "next/server";
 import { z } from "zod";
 import { exportLeadsCsv } from "@/lib/leads/export";
 import { buildLeadWhere, parseLeadFilters } from "@/lib/leads/query";
+import { isSameOrigin } from "@/lib/http";
 import { getSettings, getUserId } from "@/lib/session";
 
 function csvResponse(csv: string) {
@@ -26,6 +27,7 @@ export async function GET(req: NextRequest) {
 
 /** POST { ids: [...] }: export the selected leads. */
 export async function POST(req: NextRequest) {
+  if (!isSameOrigin(req)) return NextResponse.json({ error: "Forbidden" }, { status: 403 });
   const userId = await getUserId();
   if (!userId) return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
   const parsed = z.object({ ids: z.array(z.string()).min(1).max(50_000) }).safeParse(await req.json().catch(() => null));

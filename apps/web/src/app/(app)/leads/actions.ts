@@ -118,6 +118,7 @@ export async function bulkSetStage(leadIds: string[], stageId: string): Promise<
   const userId = await requireUserId();
   const parsed = ids.safeParse(leadIds);
   if (!parsed.success) return fail("Nothing selected");
+  if (typeof stageId !== "string") return fail("Unknown stage");
   let moved = 0;
   await transaction(
     async (tx) => {
@@ -131,8 +132,13 @@ export async function bulkSetStage(leadIds: string[], stageId: string): Promise<
 }
 
 /** Kanban drop: moves a lead into a stage at a position between two neighbours. */
+const orderArg = z.number().finite().nullable();
+
 export async function moveLead(leadId: string, stageId: string, prevOrder: number | null, nextOrder: number | null): Promise<ActionResult> {
   const userId = await requireUserId();
+  if (typeof leadId !== "string" || typeof stageId !== "string" || !orderArg.safeParse(prevOrder).success || !orderArg.safeParse(nextOrder).success) {
+    return fail("Invalid move");
+  }
   await assertLeadOwner(userId, leadId);
   const stageOrder =
     prevOrder != null && nextOrder != null
@@ -176,6 +182,7 @@ export async function bulkTag(leadIds: string[], tagId: string, mode: "add" | "r
   const userId = await requireUserId();
   const parsed = ids.safeParse(leadIds);
   if (!parsed.success) return fail("Nothing selected");
+  if (typeof tagId !== "string" || (mode !== "add" && mode !== "remove")) return fail("Unknown tag");
   const tag = await prisma.tag.findFirst({ where: { id: tagId, userId } });
   if (!tag) return fail("Unknown tag");
   const owned = await prisma.lead.findMany({ where: { id: { in: parsed.data }, userId }, select: { id: true } });
@@ -190,6 +197,9 @@ export async function bulkTag(leadIds: string[], tagId: string, mode: "add" | "r
 
 export async function setLeadTags(leadId: string, tagIds: string[]): Promise<ActionResult> {
   const userId = await requireUserId();
+  const parsedTags = z.array(z.string().max(100)).max(500).safeParse(tagIds);
+  if (!parsedTags.success) return fail("Invalid tags");
+  tagIds = parsedTags.data;
   await assertLeadOwner(userId, leadId);
   const valid = await prisma.tag.findMany({ where: { userId, id: { in: tagIds } }, select: { id: true } });
   await prisma.$transaction([

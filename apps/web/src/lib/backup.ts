@@ -1,6 +1,6 @@
 import { spawn, spawnSync } from "node:child_process";
 import { createWriteStream } from "node:fs";
-import { mkdir, readdir, rm, stat } from "node:fs/promises";
+import { mkdir, readdir, rename, rm, stat } from "node:fs/promises";
 import path from "node:path";
 import { pipeline } from "node:stream/promises";
 import { createGzip } from "node:zlib";
@@ -66,13 +66,20 @@ export async function runBackup(): Promise<{ file: string; bytes: number; remove
     child.on("error", reject);
     child.on("close", (code) => resolve(code ?? 1));
   });
-  const out = createWriteStream(file, { mode: 0o600 });
-  await (key ? pipeline(child.stdout, createGzip(), encryptStream(key), out) : pipeline(child.stdout, createGzip(), out));
-  const code = await exited;
-  if (code !== 0) {
-    await rm(file, { force: true });
-    throw new Error(`pg_dump failed: ${stderr.trim().split("\n").pop() ?? code}`);
+  // Write to a temp name and rename only after pg_dump succeeded, so a failed run never leaves a
+  // half-written file that counts towards BACKUP_KEEP and pushes out a good backup.
+  const tmp = `${file}.tmp`;
+  const out = createWriteStream(tmp, { mode: 0o600 });
+  const written = key ? pipeline(child.stdout, createGzip(), encryptStream(key), out) : pipeline(child.stdout, createGzip(), out);
+  const [piped, exit] = await Promise.allSettled([written, exited]);
+  const code = exit.status === "fulfilled" ? exit.value : 1;
+  if (piped.status === "rejected" || code !== 0) {
+    await rm(tmp, { force: true });
+    if (exit.status === "rejected") throw new Error(`pg_dump couldn't start: ${exit.reason instanceof Error ? exit.reason.message : exit.reason}`);
+    if (code !== 0) throw new Error(`pg_dump failed: ${stderr.trim().split("\n").pop() ?? code}`);
+    throw piped.status === "rejected" ? piped.reason : new Error("Backup failed");
   }
+  await rename(tmp, file);
 
   const keep = Math.max(1, Number(process.env.BACKUP_KEEP ?? 14));
   const all = (await readdir(dir)).filter(isBackupFile).sort().reverse();

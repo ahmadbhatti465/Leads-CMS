@@ -104,10 +104,12 @@ async function deliver(d: Delivery): Promise<DeliveryResult> {
     "X-LeadFlow-Event": d.event,
     "X-LeadFlow-Delivery": d.id,
   };
-  if (s.webhookSecretEnc) headers["X-LeadFlow-Signature"] = signPayload(decryptSecret(s.webhookSecretEnc), body);
 
+  // Signing is inside the try too: a secret that no longer decrypts (ENCRYPTION_KEY changed) counts as a
+  // failed attempt, so the row runs out of retries instead of throwing out of the retry pass forever.
   let result: DeliveryResult;
   try {
+    if (s.webhookSecretEnc) headers["X-LeadFlow-Signature"] = signPayload(decryptSecret(s.webhookSecretEnc), body);
     const res = await fetch(s.webhookUrl, { method: "POST", headers, body, signal: AbortSignal.timeout(10_000) });
     result = res.ok ? { ok: true, status: res.status } : { ok: false, status: res.status, error: `HTTP ${res.status}` };
   } catch (err) {
@@ -152,7 +154,8 @@ export async function retryWebhooks(now = new Date()) {
       data: { nextAttemptAt: new Date(now.getTime() + 10 * 60_000) },
     });
     if (!count) continue;
-    if ((await deliver(d)).ok) sent++;
+    const ok = await deliver(d).then((r) => r.ok, (err) => (console.error("[webhook] retry", err), false));
+    if (ok) sent++;
     else down.add(d.userId);
   }
   return { due: due.length, sent };

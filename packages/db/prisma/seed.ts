@@ -17,6 +17,10 @@ type SocialPlatform = import("../src/index").SocialPlatform;
 const email = (process.env.SEED_OWNER_EMAIL ?? "owner@leadflow.local").toLowerCase();
 const password = process.env.SEED_OWNER_PASSWORD ?? "change-me-please";
 const name = process.env.SEED_OWNER_NAME ?? "Owner";
+// The placeholder password is fine on a dev box, never on a server.
+if (process.env.NODE_ENV === "production" && (!process.env.SEED_OWNER_PASSWORD || password.startsWith("change-me") || password.length < 12)) {
+  throw new Error("Set SEED_OWNER_PASSWORD (12+ characters, not the example value) before seeding in production.");
+}
 
 type SampleLead = {
   name: string;

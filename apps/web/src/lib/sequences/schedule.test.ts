@@ -76,6 +76,14 @@ describe("todayRange", () => {
     expect(r.date).toBe("2026-10-29");
     expect(r.start.toISOString()).toBe("2026-10-28T19:00:00.000Z");
   });
+
+  it("covers a 25-hour day exactly when DST ends", () => {
+    // Europe/London falls back on 2026-10-25: that day runs 00:00 BST → 00:00 GMT the next day.
+    const r = todayRange(new Date("2026-10-25T12:00:00Z"), "Europe/London");
+    expect(r.start.toISOString()).toBe("2026-10-24T23:00:00.000Z");
+    expect(r.end.toISOString()).toBe("2026-10-26T00:00:00.000Z");
+    expect(r.yesterdayStart.toISOString()).toBe("2026-10-23T23:00:00.000Z");
+  });
 });
 
 describe("planForReply", () => {

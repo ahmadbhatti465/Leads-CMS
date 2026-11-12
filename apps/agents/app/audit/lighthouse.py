@@ -81,6 +81,18 @@ def host_pin_rule(host: str, addresses: list[str]) -> str:
     return f"MAP {host} {addr}"
 
 
+# Names of the stack's own services (Docker DNS) and the local machine: Chrome must never resolve them,
+# even when an audited page redirects or loads subresources there. IP literals are still only contained
+# by the agents container's network (Postgres and the web app are its only neighbours).
+INTERNAL_HOSTS = ("localhost", "*.localhost", "postgres", "redis", "web", "worker", "agents", "n8n", "caddy",
+                  "host.docker.internal", "gateway.docker.internal", "*.internal", "*.local")
+
+
+def resolver_rules(pin_rule: str) -> str:
+    """The host pin plus rules that make the internal names fail to resolve."""
+    return ", ".join([pin_rule, *(f"MAP {h} ~NOTFOUND" for h in INTERNAL_HOSTS)])
+
+
 def chrome_flags(pin_rule: str | None) -> str:
     flags = "--headless=new --no-sandbox --disable-gpu --disable-dev-shm-usage"
     # Quoted: Lighthouse parses this string with yargs and hands each flag to Chrome as one argument.
@@ -122,15 +134,16 @@ async def run_lighthouse(url: str, form_factor: str) -> dict[str, Any]:
 
     Chrome resolves hostnames itself, outside our SSRF guard. So the page's host is pinned to the public
     address we just checked (a DNS answer that changes in between — rebinding — can't point Chrome at an
-    internal host), and the final URL is checked afterwards. Subresources and redirects to *other* hosts
-    are only contained by the agents container's Docker network: run the AI service in Docker when
-    auditing untrusted sites from a machine on a private network.
+    internal host), the stack's service names and localhost don't resolve at all (INTERNAL_HOSTS), and the
+    final URL is checked afterwards. Other private addresses reached by IP literal are only contained by
+    the agents container's Docker network: run the AI service in Docker when auditing untrusted sites
+    from a machine on a private network.
     """
     timeout = get_settings().lighthouse_timeout_s
     pin_rule = None
     host = urlparse(url).hostname
     if host and not get_settings().allow_private_urls:
-        pin_rule = host_pin_rule(host, await fetch.public_addresses(host))
+        pin_rule = resolver_rules(host_pin_rule(host, await fetch.public_addresses(host)))
     summary = await asyncio.to_thread(_run_sync, url, form_factor, timeout, pin_rule)
     # Chrome follows redirects itself, outside our per-hop check: drop results that ended up on a
     # private address. (Subresources are contained by the agents container's Docker network.)

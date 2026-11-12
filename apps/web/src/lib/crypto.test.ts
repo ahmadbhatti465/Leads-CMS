@@ -25,6 +25,12 @@ describe("secret encryption", () => {
     expect(() => decryptSecret([v, iv, tag, flipped.toString("base64")].join("."), key)).toThrow();
   });
 
+  it("rejects a truncated auth tag", () => {
+    const [v, iv, tag, ct] = encryptSecret("hello world", key).split(".");
+    const short = Buffer.from(tag, "base64").subarray(0, 4).toString("base64");
+    expect(() => decryptSecret([v, iv, short, ct].join("."), key)).toThrow();
+  });
+
   it("rejects the wrong key", () => {
     const other = randomBytes(32).toString("base64");
     expect(() => decryptSecret(encryptSecret("hello", key), other)).toThrow();

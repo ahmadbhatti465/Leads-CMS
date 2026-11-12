@@ -82,6 +82,10 @@ export async function markSent(input: MarkSentInput): Promise<ActionResult<{ war
     await transaction(async (tx) => {
       // Claim the task first: if it was closed meanwhile, nothing below is written.
       if (task) await claimTask(tx, task.id, "DONE");
+      // The script id comes from the browser: keep it only if the script is this user's.
+      const scriptId = v.scriptId
+        ? ((await tx.script.findFirst({ where: { id: v.scriptId, lead: { userId } }, select: { id: true } }))?.id ?? null)
+        : null;
       if (v.channel !== "done") {
         const row = await addInteraction(tx, v.leadId, {
           type: CHANNEL_TYPE[v.channel],
@@ -91,18 +95,18 @@ export async function markSent(input: MarkSentInput): Promise<ActionResult<{ war
           outcome: v.outcome || null,
           url: v.url || null,
           platform: v.platform || (v.channel === "email" ? "email" : null),
-          meta: { taskId: task?.id ?? null, scriptId: v.scriptId ?? null } as Prisma.InputJsonValue,
+          meta: { taskId: task?.id ?? null, scriptId } as Prisma.InputJsonValue,
         });
         // Attribution for analytics (which template / A-B variant / step produced this touch).
-        if (task || v.scriptId) {
+        if (task || scriptId) {
           await tx.interaction.update({
             where: { id: row.id },
-            data: { templateId: task?.templateId, sequenceStepId: task?.stepId, variant: task?.variant, scriptId: v.scriptId ?? null },
+            data: { templateId: task?.templateId, sequenceStepId: task?.stepId, variant: task?.variant, scriptId },
           });
         }
         await advanceStageTo(tx, userId, v.leadId, "contacted");
       }
-      if (v.scriptId) await tx.script.updateMany({ where: { id: v.scriptId, lead: { userId } }, data: { usedAt: new Date() } });
+      if (scriptId) await tx.script.update({ where: { id: scriptId }, data: { usedAt: new Date() } });
       if (task) {
         if (task.enrollmentId) await advanceEnrollment(tx, task.enrollmentId);
         else if (task.type !== "REMINDER") await tx.lead.update({ where: { id: v.leadId }, data: { nextFollowUpAt: null } });

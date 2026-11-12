@@ -5,7 +5,7 @@ name: leadflow
 
 x-app-env: &app-env
   DATABASE_URL: postgresql://${POSTGRES_USER:-leadflow}:${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB:-leadflow}
-  REDIS_URL: redis://redis:6379
+  REDIS_URL: redis://:${REDIS_PASSWORD:?set REDIS_PASSWORD}@redis:6379
   AGENTS_URL: http://agents:8000
   AGENTS_INTERNAL_SECRET: ${AGENTS_INTERNAL_SECRET:?set AGENTS_INTERNAL_SECRET}
   ENCRYPTION_KEY: ${ENCRYPTION_KEY:?set ENCRYPTION_KEY}
@@ -23,11 +23,13 @@ x-app-env: &app-env
   SETUP_TOKEN: ${SETUP_TOKEN:-}
   TZ: ${TZ:-Asia/Karachi}
 
-# Two networks: "agents" holds the AI service, which runs headless Chrome against untrusted websites,
+# Three networks: "agents" holds the AI service, which runs headless Chrome against untrusted websites,
 # so it can reach only what it needs (Postgres, and the web app that calls it), not Redis or n8n.
+# "automation" joins n8n to the web app and worker only (its API and webhooks), not Postgres or Redis.
 networks:
   core:
   agents:
+  automation:
 
 services:
   postgres:
@@ -52,7 +54,11 @@ services:
     image: redis:7-alpine
     restart: unless-stopped
     networks: [core]
-    command: ["redis-server", "--appendonly", "yes", "--maxmemory-policy", "noeviction"]
+    # Password-protected: the job queue decides which drafts and reminders get created.
+    command: ["sh", "-c", "exec redis-server --appendonly yes --maxmemory-policy noeviction --requirepass \"$$REDIS_PASSWORD\""]
+    environment:
+      REDIS_PASSWORD: ${REDIS_PASSWORD:?set REDIS_PASSWORD}
+      REDISCLI_AUTH: ${REDIS_PASSWORD:?set REDIS_PASSWORD}
     ports:
       - "127.0.0.1:${REDIS_PORT:-6379}:6379"
     volumes:
@@ -72,7 +78,7 @@ services:
       <<: *app-env
       # The web container creates the AI service's restricted DB login at start (packages/db/prisma/agents-role.ts).
       AGENTS_DB_PASSWORD: ${AGENTS_DB_PASSWORD:?set AGENTS_DB_PASSWORD (16+ random characters)}
-    networks: [core, agents]
+    networks: [core, agents, automation]
     ports:
       - "127.0.0.1:3000:3000"
     depends_on:
@@ -93,7 +99,7 @@ services:
     restart: unless-stopped
     command: ["npm", "run", "worker", "-w", "@leadflow/web"]
     environment: *app-env
-    networks: [core, agents]
+    networks: [core, agents, automation]
     volumes:
       - ./backups:/backups
     depends_on:
@@ -126,7 +132,7 @@ services:
   n8n:
     image: n8nio/n8n:2.45.6
     restart: unless-stopped
-    networks: [core]
+    networks: [automation]
     ports:
       - "127.0.0.1:${N8N_PORT:-5678}:5678"
     environment:

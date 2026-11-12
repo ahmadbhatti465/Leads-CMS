@@ -9,7 +9,8 @@ import { nextScriptVersion } from "@/lib/script-version";
 import { fillTemplate, valuesForLead } from "@/lib/templates";
 
 async function ownedScript(userId: string, scriptId: string) {
-  return prisma.script.findFirst({ where: { id: scriptId, lead: { userId } } });
+  if (typeof scriptId !== "string") return null;
+  return prisma.script.findFirst({ where: { id: scriptId, lead: { userId, deletedAt: null } } });
 }
 
 const editSchema = z.object({
@@ -54,7 +55,7 @@ export async function markScriptUsed(scriptId: string, used: boolean): Promise<A
   const userId = await requireUserId();
   const script = await ownedScript(userId, scriptId);
   if (!script) return fail("Script not found");
-  await prisma.script.update({ where: { id: scriptId }, data: { usedAt: used ? new Date() : null } });
+  await prisma.script.update({ where: { id: scriptId }, data: { usedAt: used === true ? new Date() : null } });
   revalidatePath(`/leads/${script.leadId}`);
   return { ok: true, message: used ? "Marked as used" : "Unmarked" };
 }

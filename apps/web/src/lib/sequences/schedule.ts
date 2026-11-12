@@ -88,11 +88,23 @@ export function inQuietHours(instant: Date, tz: string, start?: string | null, e
   return a < b ? now >= a && now < b : now >= a || now < b;
 }
 
-/** Start/end of "today" in the user's timezone, as UTC instants. */
+/** Local calendar date `days` away from `date` (YYYY-MM-DD). */
+function shiftDate(date: string, days: number) {
+  const d = new Date(`${date}T00:00:00Z`);
+  d.setUTCDate(d.getUTCDate() + days);
+  return d.toISOString().slice(0, 10);
+}
+
+/**
+ * Start/end of "today" in the user's timezone, as UTC instants. Both ends are local midnights, so
+ * days with a DST change (23 or 25 hours) are covered exactly. `yesterdayStart` is the previous one.
+ */
 export function todayRange(now: Date, tz: string) {
   const { date } = zonedParts(now, tz);
   const start = zonedToUtc(`${date}T00:00`, tz)!;
-  return { date, start, end: new Date(start.getTime() + DAY) };
+  const end = zonedToUtc(`${shiftDate(date, 1)}T00:00`, tz)!;
+  const yesterdayStart = zonedToUtc(`${shiftDate(date, -1)}T00:00`, tz)!;
+  return { date, start, end, yesterdayStart };
 }
 
 export function addDays(instant: Date, days: number) {

@@ -125,10 +125,10 @@ async def _finish(thread_id: str) -> AgentResponse:
 async def _run(task: str, req: AgentRequest, stream: bool):
     thread_id = str(uuid.uuid4())
     config = {"configurable": {"thread_id": thread_id}, "recursion_limit": 20}
-    graph.register_providers(thread_id, req.providers, _extras(req))
     state = _initial_state(task, req)
 
     if not stream:
+        graph.register_providers(thread_id, req.providers, _extras(req))
         try:
             await app.state.graph.ainvoke(state, config)
             return await _finish(thread_id)
@@ -136,6 +136,9 @@ async def _run(task: str, req: AgentRequest, stream: bool):
             graph.release_providers(thread_id)
 
     async def events() -> AsyncIterator[dict[str, str]]:
+        # Keys are registered only once the stream actually starts: if the client went away before that,
+        # the generator never runs (nor its finally) and the decrypted keys would stay in memory.
+        graph.register_providers(thread_id, req.providers, _extras(req))
         try:
             async for mode, chunk in app.state.graph.astream(state, config, stream_mode=["custom", "updates"]):
                 if mode == "custom":

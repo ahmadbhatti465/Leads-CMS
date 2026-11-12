@@ -24,7 +24,10 @@ export function encryptSecret(plaintext: string, rawKey?: string): string {
 export function decryptSecret(payload: string, rawKey?: string): string {
   const [version, iv, tag, ciphertext] = payload.split(".");
   if (version !== VERSION || !iv || !tag || !ciphertext) throw new Error("Unrecognized encrypted payload");
-  const decipher = createDecipheriv("aes-256-gcm", loadKey(rawKey), Buffer.from(iv, "base64"));
-  decipher.setAuthTag(Buffer.from(tag, "base64"));
+  const tagBytes = Buffer.from(tag, "base64");
+  // A truncated tag would weaken the integrity check; only accept the full 16 bytes.
+  if (tagBytes.length !== 16) throw new Error("Unrecognized encrypted payload");
+  const decipher = createDecipheriv("aes-256-gcm", loadKey(rawKey), Buffer.from(iv, "base64"), { authTagLength: 16 });
+  decipher.setAuthTag(tagBytes);
   return Buffer.concat([decipher.update(Buffer.from(ciphertext, "base64")), decipher.final()]).toString("utf8");
 }

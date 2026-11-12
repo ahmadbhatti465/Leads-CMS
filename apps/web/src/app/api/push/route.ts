@@ -17,9 +17,12 @@ export async function POST(req: NextRequest) {
   const parsed = subscriptionSchema.safeParse(await req.json().catch(() => null));
   if (!parsed.success) return NextResponse.json({ error: "Invalid subscription" }, { status: 400 });
   const { endpoint, keys } = parsed.data;
+  // An endpoint already saved for another account is never moved over.
+  const existing = await prisma.pushSubscription.findUnique({ where: { endpoint }, select: { userId: true } });
+  if (existing && existing.userId !== userId) return NextResponse.json({ error: "Forbidden" }, { status: 403 });
   await prisma.pushSubscription.upsert({
     where: { endpoint },
-    update: { userId, p256dh: keys.p256dh, auth: keys.auth },
+    update: { p256dh: keys.p256dh, auth: keys.auth },
     create: { userId, endpoint, p256dh: keys.p256dh, auth: keys.auth, userAgent: req.headers.get("user-agent")?.slice(0, 300) },
   });
   return NextResponse.json({ ok: true });

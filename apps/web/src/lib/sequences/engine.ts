@@ -80,61 +80,84 @@ export async function createDueTasks(now = new Date()): Promise<{ created: { tas
       lead: true,
       tasks: { where: { status: { in: ["OPEN", "SNOOZED"] } }, select: { id: true } },
     },
+    orderBy: { nextRunAt: "asc" },
     take: 200,
   });
 
   const created: { taskId: string; userId: string; ai: boolean }[] = [];
   for (const e of due) {
     if (e.tasks.length) continue; // a step is already waiting on the user
-    const step = e.sequence.steps[e.currentStep];
-    const userId = e.sequence.userId;
-    if (!step) {
-      await prisma.sequenceEnrollment.update({ where: { id: e.id }, data: { status: "COMPLETED", nextRunAt: null } });
-      continue;
+    // One enrollment failing (e.g. its step deleted mid-tick) must not hold up the rest of the batch.
+    try {
+      const task = await createStepTask(e, now);
+      if (task) created.push(task);
+    } catch (err) {
+      console.error(`[sequences] enrollment ${e.id}:`, err);
     }
-
-    const variant = pickVariant(e.id, step.id, !!step.templateBId);
-    const templateId = variant === "B" ? step.templateBId : step.templateId;
-    let draft: TaskDraft = { source: "none" };
-
-    if (step.mode === "TEMPLATE" && templateId) {
-      const [template, settings, audit] = await Promise.all([
-        prisma.template.findFirst({ where: { id: templateId, userId } }),
-        loadSettings(userId),
-        prisma.audit.findFirst({ where: { leadId: e.leadId, status: "DONE" }, orderBy: { createdAt: "desc" }, select: { hook: true } }),
-      ]);
-      if (template) {
-        const values = valuesForLead(e.lead, settings, audit?.hook);
-        const body = fillTemplate(template.body, values);
-        const subject = template.subject ? fillTemplate(template.subject, values) : null;
-        draft = { source: "template", subject: subject?.text ?? null, body: body.text, missing: [...new Set([...body.missing, ...(subject?.missing ?? [])])] };
-      }
-    } else if (step.mode === "AI") {
-      draft = { source: "ai", aiPending: true };
-    }
-
-    const task = await prisma.$transaction(async (tx) => {
-      const t = await tx.task.create({
-        data: {
-          userId,
-          leadId: e.leadId,
-          enrollmentId: e.id,
-          stepId: step.id,
-          type: CHANNEL_TASK[step.channel],
-          title: `${CHANNEL_VERB[step.channel]} · step ${step.order + 1} of ${e.sequence.steps.length} (${e.sequence.name})`,
-          dueAt: e.nextRunAt ?? now,
-          draft: draft as Prisma.InputJsonValue,
-          variant: step.templateBId ? variant : null,
-          templateId: templateId ?? null,
-        },
-      });
-      // nextRunAt is cleared while the task waits; completing the task schedules the next step.
-      await tx.sequenceEnrollment.update({ where: { id: e.id }, data: { nextRunAt: null } });
-      return t;
-    });
-    created.push({ taskId: task.id, userId, ai: step.mode === "AI" });
   }
   return { created };
+}
+
+type DueEnrollment = Prisma.SequenceEnrollmentGetPayload<{
+  include: { sequence: { include: { steps: true } }; lead: true; tasks: { select: { id: true } } };
+}>;
+
+async function createStepTask(e: DueEnrollment, now: Date) {
+  const step = e.sequence.steps[e.currentStep];
+  const userId = e.sequence.userId;
+  if (!step) {
+    await prisma.$transaction([
+      prisma.sequenceEnrollment.updateMany({ where: { id: e.id, status: "ACTIVE" }, data: { status: "COMPLETED", nextRunAt: null } }),
+      prisma.lead.update({ where: { id: e.leadId }, data: { nextFollowUpAt: null } }),
+    ]);
+    return null;
+  }
+
+  const variant = pickVariant(e.id, step.id, !!step.templateBId);
+  const templateId = variant === "B" ? step.templateBId : step.templateId;
+  let draft: TaskDraft = { source: "none" };
+
+  if (step.mode === "TEMPLATE" && templateId) {
+    const [template, settings, audit] = await Promise.all([
+      prisma.template.findFirst({ where: { id: templateId, userId } }),
+      loadSettings(userId),
+      prisma.audit.findFirst({ where: { leadId: e.leadId, status: "DONE" }, orderBy: { createdAt: "desc" }, select: { hook: true } }),
+    ]);
+    if (template) {
+      const values = valuesForLead(e.lead, settings, audit?.hook);
+      const body = fillTemplate(template.body, values);
+      const subject = template.subject ? fillTemplate(template.subject, values) : null;
+      draft = { source: "template", subject: subject?.text ?? null, body: body.text, missing: [...new Set([...body.missing, ...(subject?.missing ?? [])])] };
+    }
+  } else if (step.mode === "AI") {
+    draft = { source: "ai", aiPending: true };
+  }
+
+  return prisma.$transaction(async (tx) => {
+    // Claim the enrollment first: a second tick (or worker) that read the same row, or a pause that
+    // happened since, finds nothing to claim and creates no task.
+    const claimed = await tx.sequenceEnrollment.updateMany({
+      where: { id: e.id, status: "ACTIVE", currentStep: e.currentStep, nextRunAt: e.nextRunAt },
+      data: { nextRunAt: null },
+    });
+    if (!claimed.count) return null;
+    const t = await tx.task.create({
+      data: {
+        userId,
+        leadId: e.leadId,
+        enrollmentId: e.id,
+        stepId: step.id,
+        type: CHANNEL_TASK[step.channel],
+        title: `${CHANNEL_VERB[step.channel]} · step ${step.order + 1} of ${e.sequence.steps.length} (${e.sequence.name})`,
+        dueAt: e.nextRunAt ?? now,
+        draft: draft as Prisma.InputJsonValue,
+        variant: step.templateBId ? variant : null,
+        templateId: templateId ?? null,
+      },
+    });
+    // nextRunAt stays cleared while the task waits; completing the task schedules the next step.
+    return { taskId: t.id, userId, ai: step.mode === "AI" };
+  });
 }
 
 /** Advances a sequence after its task was done or skipped, scheduling the next step. */
@@ -159,10 +182,14 @@ export async function advanceEnrollment(tx: Tx, enrollmentId: string, now = new 
   await tx.lead.update({ where: { id: e.leadId }, data: { nextFollowUpAt: due } });
 }
 
-/** Pauses (or stops) a lead's active sequences — or just one enrollment — and closes their open step tasks. */
+/**
+ * Pauses (or stops) a lead's active sequences — or just one enrollment — and closes their open step
+ * tasks. Stopping also covers paused ones: a reply pauses first, and its classification (e.g.
+ * unsubscribe) must still be able to stop them for good.
+ */
 export async function haltLeadSequences(tx: Tx, leadId: string, mode: "pause" | "stop", reason: string, enrollmentId?: string) {
   const active = await tx.sequenceEnrollment.findMany({
-    where: { leadId, status: "ACTIVE", ...(enrollmentId ? { id: enrollmentId } : {}) },
+    where: { leadId, status: { in: mode === "stop" ? ["ACTIVE", "PAUSED"] : ["ACTIVE"] }, ...(enrollmentId ? { id: enrollmentId } : {}) },
     select: { id: true },
   });
   if (!active.length) return 0;
@@ -177,12 +204,23 @@ export async function haltLeadSequences(tx: Tx, leadId: string, mode: "pause" | 
 
 /** Resumes a paused enrollment: the current step becomes due again (at the next working time). */
 export async function resumeEnrollment(userId: string, enrollmentId: string) {
+  const enrollment = await prisma.sequenceEnrollment.findFirst({
+    where: { id: enrollmentId, status: "PAUSED", sequence: { userId } },
+    select: { lead: { select: { id: true, email: true, phone: true, websiteDomain: true } } },
+  });
+  if (!enrollment) return;
+  if ((await doNotContactMatches(userId, [enrollment.lead])).size) {
+    throw new PublicError("This lead is on your do-not-contact list");
+  }
   const settings = await loadSettings(userId);
   const due = stepDueAt(new Date(), 0, workHours(settings));
-  await prisma.sequenceEnrollment.updateMany({
-    where: { id: enrollmentId, status: "PAUSED", sequence: { userId } },
-    data: { status: "ACTIVE", pausedReason: null, nextRunAt: due },
-  });
+  await prisma.$transaction([
+    prisma.sequenceEnrollment.updateMany({
+      where: { id: enrollmentId, status: "PAUSED", sequence: { userId } },
+      data: { status: "ACTIVE", pausedReason: null, nextRunAt: due },
+    }),
+    prisma.lead.update({ where: { id: enrollment.lead.id }, data: { nextFollowUpAt: due } }),
+  ]);
 }
 
 // ───────────── Do-not-contact ─────────────

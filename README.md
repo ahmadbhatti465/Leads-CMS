@@ -65,6 +65,7 @@ Edit `.env` and fill in the blanks:
 | `AUTH_SECRET`, `ENCRYPTION_KEY` | `node -e "console.log(require('crypto').randomBytes(32).toString('base64'))"` (run twice) |
 | `AGENTS_INTERNAL_SECRET` | any long random string |
 | `AGENTS_DB_PASSWORD` | `node -e "console.log(require('crypto').randomBytes(24).toString('hex'))"` (hex: it goes into a URL) — password of the AI service's restricted database login, created automatically |
+| `REDIS_PASSWORD` | same command (hex) — Redis password; also put it in `REDIS_URL` as `redis://:<password>@127.0.0.1:6379` |
 | `BACKUP_ENCRYPTION_KEY` | optional, recommended: same command as `ENCRYPTION_KEY`; encrypts the nightly backups — keep a copy off the server |
 | `VAPID_PUBLIC_KEY`, `VAPID_PRIVATE_KEY` | `npx web-push generate-vapid-keys` (optional — only for browser push) |
 

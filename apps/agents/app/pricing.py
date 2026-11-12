@@ -11,20 +11,39 @@ import os
 
 # (input, output) USD per 1M tokens, matched by model-name prefix.
 _PRICES: dict[str, tuple[float, float]] = {
-    # Anthropic
-    "claude-opus": (15.0, 75.0),
-    "claude-sonnet": (3.0, 15.0),
-    "claude-haiku": (1.0, 5.0),
-    "claude-fable": (3.0, 15.0),
+    # Anthropic (first-party list prices, Nov 2026). Specific versions first; the bare family
+    # prefixes catch future versions at the current generation's price.
+    "claude-fable-5-2": (8.0, 40.0),
+    "claude-fable-5-1": (10.0, 50.0),
+    "claude-fable-5": (10.0, 50.0),
+    "claude-fable": (8.0, 40.0),
+    "claude-mythos-5-2": (8.0, 40.0),
+    "claude-mythos": (10.0, 50.0),
+    "claude-opus-5-5": (4.0, 20.0),
+    "claude-opus-5": (5.0, 25.0),
+    "claude-opus-4-8": (5.0, 25.0),
+    "claude-opus-4-7": (5.0, 25.0),
+    "claude-opus-4-6": (5.0, 25.0),
+    "claude-opus-4": (15.0, 75.0),  # Opus 4.5 and older
+    "claude-opus": (4.0, 20.0),
+    "claude-sonnet-5": (2.0, 10.0),  # Sonnet 5 and 5.5
+    "claude-sonnet-4": (3.0, 15.0),
+    "claude-sonnet": (2.0, 10.0),
+    "claude-haiku-5": (0.1, 0.5),  # prompts up to 100K tokens
+    "claude-haiku-4": (1.0, 5.0),
+    "claude-haiku": (0.1, 0.5),
     # OpenAI
     "gpt-5.5-mini": (0.25, 2.0),
     "gpt-5.5-nano": (0.05, 0.4),
+    "gpt-5-mini": (0.25, 2.0),
+    "gpt-5-nano": (0.05, 0.4),
     "gpt-5": (1.25, 10.0),
     "gpt-6": (2.0, 12.0),
     "gpt-4.1-mini": (0.4, 1.6),
     "gpt-4.1": (2.0, 8.0),
     "gpt-4o-mini": (0.15, 0.6),
     "o4-mini": (1.1, 4.4),
+    "o3": (2.0, 8.0),
     # Google
     "gemini-3.1-pro": (2.0, 12.0),
     "gemini-3.1-flash-lite": (0.1, 0.4),

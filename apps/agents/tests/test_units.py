@@ -87,7 +87,13 @@ def test_lighthouse_summary():
 
 
 def test_pricing_prefix_match():
-    assert estimate_cost("claude-sonnet-5-5", 1_000_000, 0) == 3.0
+    assert estimate_cost("claude-sonnet-5-5", 1_000_000, 0) == 2.0
+    assert estimate_cost("claude-opus-5-5", 1_000_000, 1_000_000) == 24.0
+    assert estimate_cost("claude-opus-5", 1_000_000, 0) == 5.0
+    assert estimate_cost("claude-fable-5-2", 0, 1_000_000) == 40.0
+    assert estimate_cost("claude-haiku-5-5", 1_000_000, 0) == 0.1
+    assert estimate_cost("claude-haiku-4-5", 1_000_000, 0) == 1.0
+    assert estimate_cost("gpt-5-mini", 1_000_000, 0) == 0.25
     assert estimate_cost("gemini-3.1-flash-lite", 1_000_000, 1_000_000) == 0.5
     assert estimate_cost("some-unknown-model", 1000, 1000) == 0.0
 

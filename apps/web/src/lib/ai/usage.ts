@@ -1,5 +1,6 @@
 import "server-only";
 import { prisma } from "@leadflow/db";
+import { notify } from "@/lib/notify";
 import { loadSettings } from "@/lib/settings";
 import { AgentsError } from "./agents-client";
 
@@ -49,14 +50,12 @@ export async function logUsage(userId: string, leadId: string | null, usage: Usa
   if (spent < budget) return;
   const already = await prisma.notification.findFirst({ where: { userId, type: "budget", createdAt: { gte: startOfMonth() } } });
   if (!already) {
-    await prisma.notification.create({
-      data: {
-        userId,
-        type: "budget",
-        title: "AI budget reached",
-        body: `Estimated AI spend this month is $${spent.toFixed(2)} (budget $${budget.toFixed(2)}).`,
-        link: "/ai-usage",
-      },
+    // Through notify() so the warning also reaches push / Telegram per the user's preferences.
+    await notify(userId, {
+      type: "budget",
+      title: "AI budget reached",
+      body: `Estimated AI spend this month is $${spent.toFixed(2)} (budget $${budget.toFixed(2)}).`,
+      link: "/ai-usage",
     });
   }
 }

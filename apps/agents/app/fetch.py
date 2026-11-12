@@ -6,6 +6,7 @@ import asyncio
 import ipaddress
 import socket
 import time
+import zlib
 from dataclasses import dataclass, field
 from urllib.parse import urljoin, urlparse
 
@@ -18,6 +19,12 @@ from .llm import AgentError
 USER_AGENT = "Mozilla/5.0 (compatible; LeadFlowAudit/1.0) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130 Safari/537.36"
 MAX_BYTES = 5 * 1024 * 1024
 MAX_REDIRECTS = 8
+# Whole-request deadline: the client timeout is per read, so a site sending one byte every few
+# seconds could otherwise hold an audit open indefinitely.
+TOTAL_TIMEOUT_S = 45
+# Ranges that embed an IPv4 address (NAT64, 6to4) or are deprecated site-local: an attacker can use
+# them to reach an internal IPv4 host where the network translates them.
+_BLOCKED_V6 = [ipaddress.ip_network(n) for n in ("64:ff9b::/96", "64:ff9b:1::/48", "2002::/16", "fec0::/10")]
 
 
 @dataclass
@@ -53,6 +60,7 @@ def _is_blocked(addr: str) -> bool:
         or ip.is_multicast
         or ip.is_unspecified
         or (ip.version == 4 and ip in ipaddress.ip_network("100.64.0.0/10"))  # carrier-grade NAT
+        or (ip.version == 6 and any(ip in n for n in _BLOCKED_V6))
     )
 
 
@@ -87,9 +95,18 @@ class _PinnedBackend(httpcore.AsyncNetworkBackend):
 
     async def connect_tcp(self, host, port, timeout=None, local_address=None, socket_options=None):  # noqa: ANN001
         addresses = await public_addresses(host)
-        return await self._inner.connect_tcp(
-            addresses[0], port, timeout=timeout, local_address=local_address, socket_options=socket_options
-        )
+        # Every address passed the check; try them in turn (an unreachable IPv6 one mustn't make the
+        # site look down).
+        last: Exception | None = None
+        for address in addresses:
+            try:
+                return await self._inner.connect_tcp(
+                    address, port, timeout=timeout, local_address=local_address, socket_options=socket_options
+                )
+            except (httpcore.ConnectError, httpcore.ConnectTimeout) as exc:
+                last = exc
+        assert last is not None
+        raise last
 
     async def connect_unix_socket(self, path, timeout=None, socket_options=None):  # noqa: ANN001
         raise AgentError("Unix sockets are not allowed.", 400)
@@ -109,11 +126,53 @@ def _transport() -> httpx.AsyncHTTPTransport:
 def client(timeout: float = 20) -> httpx.AsyncClient:
     # Redirects are followed manually in fetch_page so every hop passes the SSRF check.
     return httpx.AsyncClient(
-        headers={"User-Agent": USER_AGENT, "Accept-Language": "en;q=0.9,*;q=0.5"},
+        # Only encodings _read_capped can decompress with a size limit.
+        headers={"User-Agent": USER_AGENT, "Accept-Language": "en;q=0.9,*;q=0.5", "Accept-Encoding": "gzip, deflate"},
         timeout=httpx.Timeout(timeout, connect=10),
         follow_redirects=False,
         transport=_transport(),
     )
+
+
+async def _read_capped(resp: httpx.Response) -> bytes:
+    """Reads at most MAX_BYTES of *decoded* body. Decompression is bounded per chunk, so a small
+    compressed response can't expand to gigabytes in memory (gzip bomb)."""
+    if resp.is_stream_consumed:  # an in-memory response (tests, mock transports): already decoded
+        return resp.content[:MAX_BYTES]
+    encoding = resp.headers.get("content-encoding", "").lower().strip()
+    if encoding not in ("", "identity", "gzip", "x-gzip", "deflate"):
+        # Not one we asked for; let httpx decode it, still capped per chunk.
+        chunks, size = [], 0
+        async for chunk in resp.aiter_bytes():
+            chunks.append(chunk)
+            size += len(chunk)
+            if size > MAX_BYTES:
+                break
+        return b"".join(chunks)[:MAX_BYTES]
+
+    decoder = None
+    if encoding in ("gzip", "x-gzip"):
+        decoder = zlib.decompressobj(31)
+    elif encoding == "deflate":
+        decoder = zlib.decompressobj(15)
+    out, size = [], 0
+    async for raw in resp.aiter_raw():
+        if decoder is None:
+            data = raw[: MAX_BYTES - size]
+        else:
+            try:
+                data = decoder.decompress(raw, MAX_BYTES - size)
+            except zlib.error:
+                if encoding == "deflate" and size == 0 and not out:
+                    decoder = zlib.decompressobj(-15)  # raw deflate, as some servers send it
+                    data = decoder.decompress(raw, MAX_BYTES - size)
+                else:
+                    break
+        out.append(data)
+        size += len(data)
+        if size >= MAX_BYTES:
+            break
+    return b"".join(out)
 
 
 async def fetch_page(
@@ -123,10 +182,24 @@ async def fetch_page(
     read_body: bool = True,
     headers: dict[str, str] | None = None,
 ) -> Page:
-    """Fetches a URL, following redirects safely and capping the body at 5 MB.
+    """Fetches a URL, following redirects safely and capping the body at 5 MB, within TOTAL_TIMEOUT_S.
 
     `headers` (e.g. an API key) are sent only to the original host: a redirect elsewhere drops them.
     """
+    try:
+        async with asyncio.timeout(TOTAL_TIMEOUT_S):
+            return await _fetch_page(http, url, method, read_body, headers)
+    except TimeoutError as exc:
+        raise httpx.ReadTimeout(f"{url} took longer than {TOTAL_TIMEOUT_S}s") from exc
+
+
+async def _fetch_page(
+    http: httpx.AsyncClient,
+    url: str,
+    method: str,
+    read_body: bool,
+    headers: dict[str, str] | None,
+) -> Page:
     started = time.perf_counter()
     redirects: list[str] = []
     current = url
@@ -139,15 +212,7 @@ async def fetch_page(
                 redirects.append(current)
                 current = urljoin(current, resp.headers["location"])
                 continue
-            body = b""
-            if read_body:
-                chunks, size = [], 0
-                async for chunk in resp.aiter_bytes():
-                    size += len(chunk)
-                    chunks.append(chunk)
-                    if size > MAX_BYTES:
-                        break
-                body = b"".join(chunks)
+            body = await _read_capped(resp) if read_body else b""
             encoding = resp.encoding or "utf-8"
             return Page(
                 url=current,

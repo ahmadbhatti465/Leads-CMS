@@ -264,9 +264,41 @@ services and can pay. Done in this order:
 - [x] Optional AI budget hard stop (Settings → AI → "Stop AI at the budget")
 - [x] Encrypted backups (`BACKUP_ENCRYPTION_KEY`, AES-256-GCM) + `scripts/decrypt-backup.mjs`
 
+### Phase 10 — Third audit fixes (2026-11-12)
+- [x] Sequence tasks can't be created twice: `createDueTasks` claims the enrollment in the task's
+      transaction; per-enrollment errors don't stop the batch; worker ticks never overlap
+- [x] Stop (unsubscribe / not interested) also ends paused sequences; resuming refuses do-not-contact
+      leads and sets the follow-up date; completion clears it
+- [x] Meeting reminders and due alerts claimed before sending (no duplicates)
+- [x] Webhook rows that can't be signed count as failed attempts (no endless retries)
+- [x] Backups written to a temp file, renamed on success; worker logs unhandled rejections, idempotent shutdown
+- [x] Fetch: 45 s overall deadline, size cap applied while decompressing, NAT64/6to4/site-local blocked,
+      fallback across resolved addresses
+- [x] Lighthouse: stack service names / localhost / `*.internal` don't resolve in Chrome; Node 22 +
+      lockfile in the agents image (Lighthouse 13 needs Node ≥ 22.19)
+- [x] Redis password (`REDIS_PASSWORD`); n8n on its own `automation` network; web/worker run as `node`
+- [x] Claude/OpenAI price table updated (budget hard stop uses it)
+- [x] Smaller fixes: stage save can't delete a stage it keeps or moves leads into; `scriptId` ownership on
+      Mark as sent; input checks on import/move/tag/script actions; user-facing errors only; push
+      subscription can't change owner; same-origin check on lead export; 16-byte GCM tag enforced; budget
+      warning via `notify()`; DST-exact day ranges; keys registered only when an SSE stream starts; seed
+      refuses the example password in production; CI token read-only; n8n 03 skips bad `Date:` headers
+- [ ] Later: slimmer web runtime image; CI check that migrations match `schema.prisma` (needs a DB);
+      limit the webhook URL to an allowlist when there's more than one user
+
 ---
 
 ## Current status (2026-11-12)
+
+**Third audit (12 Nov, branch `phase-10-third-audit`):** findings fixed (Phase 10). Checks: typecheck,
+lint, 109 Vitest, 44 pytest, ruff. Docker images weren't rebuilt here.
+**Actions for the user:**
+- Add `REDIS_PASSWORD` (hex) to `.env` and change `REDIS_URL` to `redis://:<password>@127.0.0.1:6379`
+  — `docker compose` refuses to start without it. Then `docker compose up -d --build`.
+- Linux VPS only: `sudo chown 1000 backups` (the worker now runs as uid 1000).
+- Re-import n8n workflow 03.
+
+### Second audit (2026-11-12)
 
 **Second audit (12 Nov):** all findings fixed (Phase 9). Checks: typecheck, lint, Vitest, pytest, ruff.
 Migration `20261112120000_audit_fixes` (User.sessionVersion, Settings.budgetHardStop, Task.enrollment

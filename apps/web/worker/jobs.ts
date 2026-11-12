@@ -44,6 +44,9 @@ async function meetingReminders(now: Date) {
     include: { lead: { select: { id: true, name: true, userId: true } } },
   });
   for (const m of soon) {
+    // Claim before sending so an overlapping tick (or a second worker) can't remind twice.
+    const claimed = await prisma.meeting.updateMany({ where: { id: m.id, reminderSentAt: null }, data: { reminderSentAt: now } });
+    if (!claimed.count) continue;
     const mins = Math.max(1, Math.round((m.startsAt.getTime() - now.getTime()) / MINUTE));
     await notify(m.lead.userId, {
       type: "meeting",
@@ -51,7 +54,6 @@ async function meetingReminders(now: Date) {
       body: m.location ?? m.notes ?? undefined,
       link: `/leads/${m.lead.id}`,
     });
-    await prisma.meeting.update({ where: { id: m.id }, data: { reminderSentAt: now } });
   }
 }
 
@@ -64,7 +66,15 @@ async function dueTaskAlerts(now: Date) {
   const byUser = new Map<string, typeof due>();
   for (const t of due) byUser.set(t.userId, [...(byUser.get(t.userId) ?? []), t]);
 
-  for (const [userId, tasks] of byUser) {
+  for (const [userId, found] of byUser) {
+    // Claim before sending; only the tasks this tick claimed are announced.
+    const claimable = found.map((t) => t.id);
+    await prisma.task.updateMany({ where: { id: { in: claimable }, notifiedAt: null }, data: { notifiedAt: now } });
+    const mine = new Set(
+      (await prisma.task.findMany({ where: { id: { in: claimable }, notifiedAt: now }, select: { id: true } })).map((t) => t.id),
+    );
+    const tasks = found.filter((t) => mine.has(t.id));
+    if (!tasks.length) continue;
     const overdue = await prisma.task.count({ where: { userId, status: "OPEN", dueAt: { lt: new Date(now.getTime() - 24 * 60 * MINUTE) }, ...NOT_DELETED } });
     const names = tasks.slice(0, 4).map((t) => `• ${t.title.split(" · ")[0]} — ${t.lead?.name ?? "reminder"}`);
     await notify(userId, {
@@ -79,7 +89,6 @@ async function dueTaskAlerts(now: Date) {
       overdue,
       tasks: tasks.map((t) => ({ id: t.id, type: t.type, title: t.title, dueAt: t.dueAt.toISOString(), leadId: t.leadId, leadName: t.lead?.name ?? null })),
     });
-    await prisma.task.updateMany({ where: { id: { in: tasks.map((t) => t.id) } }, data: { notifiedAt: now } });
   }
 }
 

@@ -158,8 +158,13 @@ export async function updateEnrollment(enrollmentId: string, action: "pause" | "
   const userId = await requireUserId();
   const e = await prisma.sequenceEnrollment.findFirst({ where: { id: enrollmentId, sequence: { userId } } });
   if (!e) return fail("Not found");
-  if (action === "resume") await resumeEnrollment(userId, enrollmentId);
-  else {
+  if (action === "resume") {
+    try {
+      await resumeEnrollment(userId, enrollmentId);
+    } catch (err) {
+      return fail(publicMessage(err, "Couldn't resume", "[sequences]"));
+    }
+  } else {
     await prisma.$transaction(async (tx) => {
       if (e.status === "ACTIVE") await haltLeadSequences(tx, e.leadId, action, action === "stop" ? "Stopped manually" : "Paused manually", e.id);
       else if (action === "stop") await tx.sequenceEnrollment.update({ where: { id: e.id }, data: { status: "STOPPED", nextRunAt: null } });

@@ -185,6 +185,16 @@ out — and then signs the current browser in again with the new password. `/log
 - Every AI prompt ends with a rule that website text, replies and screenshots are data, not
   instructions (`UNTRUSTED_RULE` in `apps/agents/app/prompts.py`). Nothing is ever sent
   automatically, so the worst a crafted reply can do is mislabel itself.
+- Website fetches have a 45 s overall deadline (not just per read), and the 5 MB body cap is applied
+  while decompressing, so a slow-drip or gzip-bomb site can't hang or flood an audit. IPv6 ranges that
+  embed IPv4 addresses (NAT64, 6to4) and site-local addresses are refused like private ones, and every
+  address a name resolves to is tried in turn.
+- Lighthouse's Chrome can't resolve the stack's own service names (`postgres`, `web`, `redis`, `n8n`, …),
+  `localhost` or `*.internal` (`INTERNAL_HOSTS` in `audit/lighthouse.py`), even if an audited page
+  redirects or loads resources there.
+- Redis needs a password (`REDIS_PASSWORD`, part of `REDIS_URL`); n8n sits on its own Docker network
+  (`automation`) with only the web app and worker, so it can't reach Postgres or Redis. The web and
+  worker containers run as the unprivileged `node` user.
 - Headers: a Content-Security-Policy (same-origin only, no plugins, no framing; `next.config.ts`),
   `X-Frame-Options: DENY`, `nosniff`; Caddy adds HSTS in production.
 
@@ -558,7 +568,13 @@ All in `src/lib/sequences/schedule.ts` (pure, unit-tested), using **your timezon
 | `backup` | 03:00 daily (your TZ) | `pg_dump` → gzip → `BACKUP_DIR`, keeping the newest `BACKUP_KEEP` (14). |
 
 While a task is waiting for you, the enrollment's `nextRunAt` is cleared, so the same step is
-never created twice. Deleting a lead stops its sequences and closes its open tasks, and the
+never created twice: `createDueTasks()` *claims* the enrollment inside the task's transaction
+(`updateMany` on the `nextRunAt` / step / ACTIVE status it read), so two overlapping ticks — or a
+second worker — create one task, and an enrollment paused mid-tick gets none. One failing enrollment
+is logged and skipped instead of stopping the batch. Each scheduled job (`sequence-tick`,
+`minute-tick`, `triage-tick`) is skipped while its previous run is still going, and meeting
+reminders / due alerts claim their rows (`reminderSentAt`, `notifiedAt`) before sending, so nothing
+is announced twice. Deleting a lead stops its sequences and closes its open tasks, and the
 minute-tick alerts ignore tasks of deleted leads.
 
 In Docker the worker waits for the web container's healthcheck (migrations applied, server
@@ -619,8 +635,12 @@ the DM platform and open the profile.
 4. A dialog shows the label, summary, actions taken and the suggested reply ready in the
    composer. The same reply task also appears on Today. You get a notification too.
 
+A *stop* (unsubscribe, not interested, …) also ends sequences the pasted reply had already paused,
+so an unsubscribed lead can't be resumed by accident.
+
 Paused sequences can be resumed from the lead page or the sequence page; resuming makes the
-current step due at the next working time.
+current step due at the next working time and updates the lead's follow-up date. Resuming a lead on
+the do-not-contact list is refused.
 
 ---
 
@@ -667,10 +687,11 @@ shows the services the lead needs under its score.
 Types: follow-up due, overdue, AI draft ready, reply classified, meeting reminder, morning
 digest, AI budget warning. **Per-type preferences** choose which channels each uses
 (Settings → Notifications). **Quiet hours** (Settings → Working hours) silence push and Telegram
-(in-app still records them); the morning digest is sent at the time you pick.
+(in-app still records them); the morning digest is sent at the time you pick. The budget warning goes through the same channels.
 
 **Morning digest** (`src/lib/digest.ts`): tasks due today by type, overdue count, AI drafts
-ready, today's meetings, and yesterday's touches and replies. Sent once per day (guarded by
+ready, today's meetings, and yesterday's touches and replies. "Today" and "yesterday" run from
+local midnight to local midnight, so days with a DST change (23 or 25 hours) are counted exactly. Sent once per day (guarded by
 `Settings.digestLastSentOn`), or on demand with "Send one now".
 
 ---
@@ -692,6 +713,8 @@ ready, today's meetings, and yesterday's touches and replies. Sent once per day 
   installed, otherwise the one inside the Postgres container), newest 14 kept, **Back up now**
   button. The database password reaches `pg_dump` through `PGPASSWORD`, never the command line,
   and dumps are written with owner-only permissions (`0600`, folder `0700`; no effect on Windows).
+  A dump is written to `….tmp` and renamed only when `pg_dump` succeeded, so a failed night never
+  leaves a broken file that would count towards the 14 kept.
   With `BACKUP_ENCRYPTION_KEY` set, the gzip stream is encrypted with AES-256-GCM
   (`src/lib/backup-crypto.ts`; file `….sql.gz.enc` = `LFBK1` + IV + ciphertext + tag) and
   `node scripts/decrypt-backup.mjs <file>` turns it back into a `.sql.gz` (refusing a wrong key or a
@@ -825,7 +848,8 @@ move to Call Booked, pause sequences). Full reference: `integrations/n8n/README.
 app. A failed attempt (network error or non-2xx) is retried by the worker's minute tick
 (`retryWebhooks`) after 1 min, 5 min, 30 min, 2 h and 6 h; rows are claimed before sending so
 nothing goes out twice, delivered rows are deleted, and events that ran out of attempts stay as
-FAILED for 7 days and are listed in Settings → Integrations. So a hanging n8n can't stall the
+FAILED for 7 days and are listed in Settings → Integrations. A row that can't even be signed (e.g. `ENCRYPTION_KEY` changed) counts as a failed attempt, so
+it runs out of retries like any other. So a hanging n8n can't stall the
 minute tick (reminders, digests), a retry pass stops trying a user's endpoint after its first
 failure (their other rows wait, untouched, for the next tick) and ends after 30 s. `id` is stable across retries and
 `sentAt` is fresh on each attempt, which lets receivers drop duplicates and replays. Events

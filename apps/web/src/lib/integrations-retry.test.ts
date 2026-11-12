@@ -2,10 +2,11 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 
 type Row = { id: string; userId: string; event: string; data: unknown; attempts: number; status: string; nextAttemptAt: Date };
 const rows: Row[] = [];
+let secretEnc: string | null = null;
 
 vi.mock("@leadflow/db", () => ({
   prisma: {
-    settings: { findUnique: async () => ({ webhookUrl: "https://n8n.example/hook", webhookSecretEnc: null }) },
+    settings: { findUnique: async () => ({ webhookUrl: "https://n8n.example/hook", webhookSecretEnc: secretEnc }) },
     webhookDelivery: {
       deleteMany: async () => ({ count: 0 }),
       findMany: async () => rows.filter((r) => r.status === "PENDING").map((r) => ({ ...r })),
@@ -25,6 +26,7 @@ const { retryWebhooks } = await import("./integrations");
 afterEach(() => {
   vi.unstubAllGlobals();
   rows.length = 0;
+  secretEnc = null;
 });
 
 const due = (id: string, userId: string): Row => ({ id, userId, event: "lead.created", data: {}, attempts: 1, status: "PENDING", nextAttemptAt: new Date(0) });
@@ -47,5 +49,18 @@ describe("retryWebhooks", () => {
     expect(result.sent).toBe(1);
     expect(rows.map((r) => [r.id, r.attempts])).toEqual([["a1", 2], ["a2", 1], ["a3", 1]]);
     expect(rows.find((r) => r.id === "a2")!.nextAttemptAt).toEqual(new Date(0));
+  });
+
+  it("counts a secret that no longer decrypts as a failed attempt", async () => {
+    rows.push(due("a1", "u1"), due("b1", "u2"));
+    secretEnc = "v1.not.a.secret";
+    vi.stubGlobal("fetch", vi.fn(async () => new Response(null, { status: 200 })));
+    vi.spyOn(console, "error").mockImplementation(() => {});
+
+    const result = await retryWebhooks(new Date());
+
+    // Neither row threw out of the pass; both recorded an attempt instead of looping forever.
+    expect(result.sent).toBe(0);
+    expect(rows.map((r) => r.attempts)).toEqual([2, 2]);
   });
 });
