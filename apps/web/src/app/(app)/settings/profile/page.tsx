@@ -6,8 +6,9 @@ import { ProfileForm } from "./profile-form";
 
 export const metadata: Metadata = { title: "Profile settings" };
 
-export default async function ProfileSettingsPage() {
+export default async function ProfileSettingsPage({ searchParams }: PageProps<"/settings/profile">) {
   const s = await getSettings(await requireUserId());
+  const passwordChanged = (await searchParams).password === "changed";
   return (
     <>
     <ProfileForm
@@ -23,7 +24,7 @@ export default async function ProfileSettingsPage() {
         offeredServices: s.offeredServices.filter(isServiceKey),
       }}
     />
-    <PasswordForm />
+    <PasswordForm changed={passwordChanged} />
     </>
   );
 }

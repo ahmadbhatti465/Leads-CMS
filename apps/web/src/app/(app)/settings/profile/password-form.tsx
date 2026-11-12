@@ -1,6 +1,8 @@
 "use client";
 
-import { useTransition } from "react";
+import { useEffect, useTransition } from "react";
+import { useRouter } from "next/navigation";
+import { toast } from "sonner";
 import { useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { Loader2 } from "lucide-react";
@@ -14,8 +16,15 @@ import { toastResult } from "../save-button";
 
 const EMPTY: PasswordInput = { current: "", password: "", confirm: "" };
 
-export function PasswordForm() {
+/** `changed`: we just came back from a successful change (the action redirects here with ?password=changed). */
+export function PasswordForm({ changed = false }: { changed?: boolean }) {
   const [pending, startTransition] = useTransition();
+  const router = useRouter();
+  useEffect(() => {
+    if (!changed) return;
+    toast.success("Password changed. Other devices have been signed out.");
+    router.replace("/settings/profile", { scroll: false });
+  }, [changed, router]);
   const form = useForm<PasswordInput>({ resolver: zodResolver(passwordSchema), defaultValues: EMPTY });
   const err = (k: keyof PasswordInput) => form.formState.errors[k]?.message;
 

@@ -4,6 +4,7 @@ import bcrypt from "bcryptjs";
 import { revalidatePath } from "next/cache";
 import { z } from "zod";
 import { prisma, AGENT_NAMES, type AiProvider } from "@leadflow/db";
+import { AuthError } from "next-auth";
 import { signIn } from "@/auth";
 import { encryptSecret, decryptSecret } from "@/lib/crypto";
 import { testProviderKey, PROVIDERS } from "@/lib/ai-providers";
@@ -42,13 +43,15 @@ export async function changePassword(input: PasswordInput): Promise<ActionResult
     where: { id: userId },
     data: { passwordHash: await bcrypt.hash(parsed.data.password, 12), sessionVersion: { increment: 1 } },
   });
-  // …then give this browser a fresh session so the user stays signed in here.
+  // …then give this browser a fresh session so the user stays signed in here. It must redirect: a page
+  // re-rendered in this same request would still read the old (now revoked) cookie and bounce to /login.
   try {
-    await signIn("credentials", { email: user.email, password: parsed.data.password, redirect: false });
-  } catch {
-    return { ok: true, message: "Password changed — please sign in again." };
+    await signIn("credentials", { email: user.email, password: parsed.data.password, redirectTo: "/settings/profile?password=changed" });
+  } catch (err) {
+    if (err instanceof AuthError) return { ok: true, message: "Password changed — please sign in again." };
+    throw err; // the redirect
   }
-  return { ok: true, message: "Password changed. Other devices have been signed out." };
+  return { ok: true, message: "Password changed" };
 }
 
 export async function saveProfile(input: ProfileInput): Promise<ActionResult> {
