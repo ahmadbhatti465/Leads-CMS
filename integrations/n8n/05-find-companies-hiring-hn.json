@@ -38,7 +38,9 @@
             }
           ]
         }
-      }
+      },
+      "disabled": true,
+      "notes": "Disabled so activating the workflow (needed for LeadFlow's Run now) doesn't add weekly runs. Enable it to run on a schedule."
     },
     {
       "id": "6c2e9d41-0005-4b7a-8c05-000000000003",
@@ -50,7 +52,7 @@
         100
       ],
       "parameters": {
-        "jsCode": "// ✏️ Edit these. One run = 2 calls to Hacker News' official search API (free, no key).\n// The monthly \"Ask HN: Who is hiring?\" thread lists hundreds of companies hiring right now.\n// A company hiring for a role you offer is a warm lead: pitch doing that work for them.\n\n// Services to look for (empty = all). Keys: web, ecommerce, mobile, ai, automation, cloud, marketing, uiux, qa\nconst SERVICES = [];\n// Only posts whose first line matches this (empty = anywhere). e.g. 'remote' or 'remote|uk|london|dubai'\nconst LOCATION_REGEX = '';\nconst LIMIT = 100; // max leads sent to LeadFlow per run\n\nreturn [{ json: { services: SERVICES, locationRegex: LOCATION_REGEX, limit: LIMIT } }];"
+        "jsCode": "// ✏️ Edit these. One run = 2 calls to Hacker News' official search API (free, no key).\n// \"Run now\" in LeadFlow (Automations page) sends its own values; the ones below are used otherwise.\nconst o = $input.first()?.json?.settings ?? {};\n// The monthly \"Ask HN: Who is hiring?\" thread lists hundreds of companies hiring right now.\n// A company hiring for a role you offer is a warm lead: pitch doing that work for them.\n\n// Services to look for (empty = all). Keys: web, ecommerce, mobile, ai, automation, cloud, marketing, uiux, qa\nconst SERVICES = o.services ?? [];\n// Only posts whose first line matches this (empty = anywhere). e.g. 'remote' or 'remote|uk|london|dubai'\nconst LOCATION_REGEX = o.locationRegex ?? '';\nconst LIMIT = o.limit ?? 100; // max leads sent to LeadFlow per run\n\nreturn [{ json: { services: SERVICES, locationRegex: LOCATION_REGEX, limit: LIMIT } }];"
       }
     },
     {
@@ -178,6 +180,36 @@
           "timeout": 120000
         }
       }
+    },
+    {
+      "id": "4508d137-64e2-416b-9126-c6aa6984b3cd",
+      "name": "Run from LeadFlow",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [
+        -240,
+        340
+      ],
+      "webhookId": "a49c9409-ab55-4cc4-b220-2ee8e9aa514e",
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "leadflow-run-hn-hiring",
+        "responseMode": "onReceived",
+        "options": {}
+      }
+    },
+    {
+      "id": "a8ed07a8-b780-449e-a352-8aad6fd8f596",
+      "name": "Check LeadFlow signature",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        0,
+        340
+      ],
+      "parameters": {
+        "jsCode": "// \"Run now\" on LeadFlow's Automations page. Requests are signed like LeadFlow's webhook events:\n// X-LeadFlow-Signature is an HMAC-SHA256 of the body made with LEADFLOW_WEBHOOK_SECRET (Settings → Integrations).\n// Unsigned, stale (over 10 min) or repeated requests are ignored.\nconst crypto = require('crypto');\nconst secret = $env.LEADFLOW_WEBHOOK_SECRET;\nif (!secret) throw new Error('Set LEADFLOW_WEBHOOK_SECRET to the signing secret from LeadFlow → Settings → Integrations, then restart n8n.');\nconst item = $input.first();\n// LeadFlow sends compact JSON, so re-serialising the parsed body gives back the exact signed bytes.\nconst body = JSON.stringify(item.json.body ?? {});\nconst expected = Buffer.from('sha256=' + crypto.createHmac('sha256', secret).update(body).digest('hex'));\nconst given = Buffer.from(String(item.json.headers?.['x-leadflow-signature'] ?? ''));\nif (given.length !== expected.length || !crypto.timingSafeEqual(given, expected)) return [];\n\nconst payload = item.json.body;\nconst now = Date.now();\nconst age = now - Date.parse(payload.sentAt ?? '');\nif (!(age >= -60 * 1000 && age <= 10 * 60 * 1000)) return [];\nconst memory = $getWorkflowStaticData('global');\nmemory.runs = memory.runs || {};\nfor (const [runId, at] of Object.entries(memory.runs)) if (now - at > 24 * 60 * 60 * 1000) delete memory.runs[runId];\nif (!payload.id || memory.runs[payload.id]) return [];\nmemory.runs[payload.id] = now;\nif (payload.automation !== 'hn-hiring') return [];\nreturn [{ json: { settings: payload.settings ?? {} } }];"
+      }
     }
   ],
   "connections": {
@@ -252,6 +284,28 @@
         [
           {
             "node": "Send to LeadFlow",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Run from LeadFlow": {
+      "main": [
+        [
+          {
+            "node": "Check LeadFlow signature",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Check LeadFlow signature": {
+      "main": [
+        [
+          {
+            "node": "Search settings (edit me)",
             "type": "main",
             "index": 0
           }

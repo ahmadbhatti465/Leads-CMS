@@ -873,15 +873,29 @@ need `NODE_FUNCTION_ALLOW_BUILTIN=crypto,dns` (set in `docker-compose.yml`).
 
 | # | Trigger | What it does |
 |---|---|---|
-| 01 | Manual / Monday 09:00 | Nominatim finds the city centre → Overpass (OpenStreetMap) searches a category within a radius → leads with a website are sent to `POST /leads` (duplicates skipped, tag `osm`). Edit the "Search settings" node. With `ONLY_WITH_WEBSITE = false` it also adds businesses with only a phone, email or social page (a Facebook/Instagram URL in the website tag counts as social, not a website), each with a *"No website listed"* `intent` + `needs: ["web"]`; businesses with no way to reach them are skipped. |
+| 01 | Manual / Run now / webhook `leadflow-run-osm` | Nominatim finds the city centre → Overpass (OpenStreetMap) searches a category within a radius → leads with a website are sent to `POST /leads` (duplicates skipped, tag `osm`). Edit the "Search settings" node. With `ONLY_WITH_WEBSITE = false` it also adds businesses with only a phone, email or social page (a Facebook/Instagram URL in the website tag counts as social, not a website), each with a *"No website listed"* `intent` + `needs: ["web"]`; businesses with no way to reach them are skipped. |
 | 02 | Webhook `/webhook/leadflow` (`lead.created`, signed) | Verifies the signature, reads the lead's own homepage + /contact for a public email (public hosts only), saves it, runs the free audit. |
 | 03 | IMAP (read-only) | New inbox mail from known leads → `POST /replies` (needs your IMAP credential). |
 | 04 | Webhook `/webhook/booking?token=…` | Cal.com / Calendly booking with the right token → `POST /meetings`. |
-| 05 | Manual / monthly (2nd, 10:00) | HN search API → newest "Who is hiring?" thread → posts hiring for roles you offer → company website (not job boards) → `POST /leads` with `intent` + `needs` (tag `hn-hiring`). |
-| 06 | Manual / Monday 10:00 | HN search API → Show HN launches (last `DAYS`, ≥ `MIN_POINTS`) with their own domain → `POST /leads` with an `intent` signal (tag `show-hn`). |
-| 07 | Manual / Monday 10:30 | Downloads the open YC company directory (`yc-oss.github.io/api`, `hiring.json` or `all.json`) → active startups from batches that started in the last `MAX_AGE_MONTHS` (upcoming ones included), hiring, team ≤ `MAX_TEAM`, optional industry/region filters, own website → `POST /leads` with *"YC Fall 2026 startup, hiring now, team of 5"* as `intent` (tag `yc`). |
+| 05 | Manual / Run now / webhook `leadflow-run-hn-hiring` | HN search API → newest "Who is hiring?" thread → posts hiring for roles you offer → company website (not job boards) → `POST /leads` with `intent` + `needs` (tag `hn-hiring`). |
+| 06 | Manual / Run now / webhook `leadflow-run-show-hn` | HN search API → Show HN launches (last `DAYS`, ≥ `MIN_POINTS`) with their own domain → `POST /leads` with an `intent` signal (tag `show-hn`). |
+| 07 | Manual / Run now / webhook `leadflow-run-yc` | Downloads the open YC company directory (`yc-oss.github.io/api`, `hiring.json` or `all.json`) → active startups from batches that started in the last `MAX_AGE_MONTHS` (upcoming ones included), hiring, team ≤ `MAX_TEAM`, optional industry/region filters, own website → `POST /leads` with *"YC Fall 2026 startup, hiring now, team of 5"* as `intent` (tag `yc`). |
 
-**Config.** `.env`: `N8N_ENCRYPTION_KEY`, `LEADFLOW_API` (`http://host.docker.internal:3000/api/integrations`
+**Automations page (run the finders from LeadFlow).** `/automations` lists the four lead finders
+(01, 05, 06, 07) from `src/lib/automations/definitions.ts`: each has a Zod schema, defaults matching its
+"Search settings" node, and form fields, so the browser and the server validate the same way.
+**Run now** calls `startAutomation()` → `runAutomation()` (`src/lib/automations/run.ts`), which POSTs
+`{ id, automation, sentAt, settings }` to `N8N_URL/webhook/leadflow-run-<id>`, signed with the webhook
+signing secret (`X-LeadFlow-Signature`, as for events). In n8n the **Check LeadFlow signature** node
+drops unsigned, stale (> 10 min) or repeated requests and passes `settings` to **Search settings**, whose
+constants become fallbacks (`const CITY = o.city ?? 'Lahore, Pakistan'`). n8n answers once it accepts the
+run; the leads come back through `POST /leads` as usual. The last settings and run time are kept in
+`Settings.automations`; each card shows how many leads with the finder's tag arrived since. The schedule
+triggers are disabled in the files so that activating a workflow (needed for its webhook) doesn't also
+start weekly runs. Errors are explained: no signing secret, n8n unreachable, 404 = workflow not active.
+Workflow 03 has no button: the IMAP trigger watches the inbox continuously while it's active.
+
+**Config.** `.env`: `N8N_ENCRYPTION_KEY`, `N8N_URL` (for `npm run dev`; Docker uses `http://n8n:5678`), `LEADFLOW_API` (`http://host.docker.internal:3000/api/integrations`
 when LeadFlow runs with `npm run dev`, `http://web:3000/api/integrations` when it runs in Docker),
 `LEADFLOW_TOKEN`. Workflows read them as `{{ $env.LEADFLOW_API }}` / `{{ $env.LEADFLOW_TOKEN }}`
 (allowed by `N8N_BLOCK_ENV_ACCESS_IN_NODE=false`). In LeadFlow set the webhook URL to

@@ -283,6 +283,9 @@ services and can pay. Done in this order:
       subscription can't change owner; same-origin check on lead export; 16-byte GCM tag enforced; budget
       warning via `notify()`; DST-exact day ranges; keys registered only when an SSE stream starts; seed
       refuses the example password in production; CI token read-only; n8n 03 skips bad `Date:` headers
+- [x] Automations page (2026-11-13): Run now + per-run settings for the n8n lead finders 01/05/06/07 via signed
+      `leadflow-run-*` webhooks (`src/lib/automations/*`, `Settings.automations`, migration
+      `20261113120000_automations`); schedule triggers disabled in the workflow files
 - [ ] Later: slimmer web runtime image; CI check that migrations match `schema.prisma` (needs a DB);
       limit the webhook URL to an allowlist when there's more than one user
 

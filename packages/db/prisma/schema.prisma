@@ -220,6 +220,8 @@ model Settings {
   webhookUrl             String?
   webhookSecretEnc       String? // HMAC signing secret (encrypted)
   webhookEvents          String[]  @default([])
+  // n8n lead finders started from the Automations page: { osm: { settings, lastRunAt }, ... }
+  automations            Json      @default("{}")
   quietStart             String? // HH:mm
   quietEnd               String? // HH:mm
 

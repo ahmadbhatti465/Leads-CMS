@@ -2,14 +2,20 @@
   "id": "lfFindLeadsOSM01",
   "name": "LeadFlow – Find leads (OpenStreetMap, free)",
   "active": false,
-  "settings": { "executionOrder": "v1", "timezone": "Asia/Karachi" },
+  "settings": {
+    "executionOrder": "v1",
+    "timezone": "Asia/Karachi"
+  },
   "nodes": [
     {
       "id": "8b1f3a52-0001-4c1a-9a01-000000000001",
       "name": "Run now",
       "type": "n8n-nodes-base.manualTrigger",
       "typeVersion": 1,
-      "position": [0, 0],
+      "position": [
+        0,
+        0
+      ],
       "parameters": {}
     },
     {
@@ -17,19 +23,38 @@
       "name": "Every Monday 09:00",
       "type": "n8n-nodes-base.scheduleTrigger",
       "typeVersion": 1.2,
-      "position": [0, 200],
+      "position": [
+        0,
+        200
+      ],
       "parameters": {
-        "rule": { "interval": [{ "field": "weeks", "weeksInterval": 1, "triggerAtDay": [1], "triggerAtHour": 9 }] }
-      }
+        "rule": {
+          "interval": [
+            {
+              "field": "weeks",
+              "weeksInterval": 1,
+              "triggerAtDay": [
+                1
+              ],
+              "triggerAtHour": 9
+            }
+          ]
+        }
+      },
+      "disabled": true,
+      "notes": "Disabled so activating the workflow (needed for LeadFlow's Run now) doesn't add weekly runs. Enable it to run on a schedule."
     },
     {
       "id": "8b1f3a52-0001-4c1a-9a01-000000000003",
       "name": "Search settings (edit me)",
       "type": "n8n-nodes-base.code",
       "typeVersion": 2,
-      "position": [240, 100],
+      "position": [
+        240,
+        100
+      ],
       "parameters": {
-        "jsCode": "// ✏️ Edit these. One run = 1 geocoding call + 1 OpenStreetMap query (both free — please keep it polite).\nconst CITY = 'Lahore, Pakistan';\nconst CATEGORY = 'restaurant'; // one of the keys below\nconst RADIUS_KM = 15;          // search radius around the city centre\nconst LIMIT = 50;              // max leads sent to LeadFlow per run\nconst ONLY_WITH_WEBSITE = true; // false = also businesses with only a phone or social page (added with a\n                                // \"No website\" signal + web need, so they score as website prospects)\n// Free public Overpass servers; if one is busy (502/504), switch to another:\n//   https://overpass-api.de/api/interpreter · https://overpass.kumi.systems/api/interpreter · https://overpass.private.coffee/api/interpreter\nconst OVERPASS_URL = 'https://overpass-api.de/api/interpreter';\n\n// OpenStreetMap tags for common niches. Add your own: https://wiki.openstreetmap.org/wiki/Map_features\nconst CATEGORIES = {\n  restaurant: { niche: 'Restaurant', tags: ['amenity=restaurant'] },\n  cafe: { niche: 'Cafe', tags: ['amenity=cafe'] },\n  dentist: { niche: 'Dental clinic', tags: ['amenity=dentist', 'healthcare=dentist'] },\n  clinic: { niche: 'Medical clinic', tags: ['amenity=clinic', 'amenity=doctors', 'healthcare=clinic'] },\n  gym: { niche: 'Gym & fitness', tags: ['leisure=fitness_centre'] },\n  salon: { niche: 'Salon & spa', tags: ['shop=hairdresser', 'shop=beauty'] },\n  lawyer: { niche: 'Law firm', tags: ['office=lawyer'] },\n  real_estate: { niche: 'Real estate', tags: ['office=estate_agent'] },\n  hotel: { niche: 'Hotel', tags: ['tourism=hotel', 'tourism=guest_house'] },\n  car_repair: { niche: 'Auto repair', tags: ['shop=car_repair'] },\n  pharmacy: { niche: 'Pharmacy', tags: ['amenity=pharmacy'] },\n  school: { niche: 'Education', tags: ['amenity=school', 'amenity=college'] },\n  clothes: { niche: 'Clothing store', tags: ['shop=clothes', 'shop=boutique'] },\n  furniture: { niche: 'Furniture store', tags: ['shop=furniture'] },\n};\n\nconst cat = CATEGORIES[CATEGORY];\nif (!cat) throw new Error(`Unknown CATEGORY \"${CATEGORY}\". Use one of: ${Object.keys(CATEGORIES).join(', ')}`);\nreturn [{ json: { city: CITY, category: CATEGORY, niche: cat.niche, tags: cat.tags, radiusKm: RADIUS_KM, limit: LIMIT, onlyWithWebsite: ONLY_WITH_WEBSITE, overpassUrl: OVERPASS_URL } }];"
+        "jsCode": "// ✏️ Edit these. One run = 1 geocoding call + 1 OpenStreetMap query (both free — please keep it polite).\n// \"Run now\" in LeadFlow (Automations page) sends its own values; the ones below are used otherwise.\nconst o = $input.first()?.json?.settings ?? {};\nconst CITY = o.city ?? 'Lahore, Pakistan';\nconst CATEGORY = o.category ?? 'restaurant'; // one of the keys below\nconst RADIUS_KM = o.radiusKm ?? 15;          // search radius around the city centre\nconst LIMIT = o.limit ?? 50;              // max leads sent to LeadFlow per run\nconst ONLY_WITH_WEBSITE = o.onlyWithWebsite ?? true; // false = also businesses with only a phone or social page (added with a\n                                // \"No website\" signal + web need, so they score as website prospects)\n// Free public Overpass servers; if one is busy (502/504), switch to another:\n//   https://overpass-api.de/api/interpreter · https://overpass.kumi.systems/api/interpreter · https://overpass.private.coffee/api/interpreter\nconst OVERPASS_URL = 'https://overpass-api.de/api/interpreter';\n\n// OpenStreetMap tags for common niches. Add your own: https://wiki.openstreetmap.org/wiki/Map_features\nconst CATEGORIES = {\n  restaurant: { niche: 'Restaurant', tags: ['amenity=restaurant'] },\n  cafe: { niche: 'Cafe', tags: ['amenity=cafe'] },\n  dentist: { niche: 'Dental clinic', tags: ['amenity=dentist', 'healthcare=dentist'] },\n  clinic: { niche: 'Medical clinic', tags: ['amenity=clinic', 'amenity=doctors', 'healthcare=clinic'] },\n  gym: { niche: 'Gym & fitness', tags: ['leisure=fitness_centre'] },\n  salon: { niche: 'Salon & spa', tags: ['shop=hairdresser', 'shop=beauty'] },\n  lawyer: { niche: 'Law firm', tags: ['office=lawyer'] },\n  real_estate: { niche: 'Real estate', tags: ['office=estate_agent'] },\n  hotel: { niche: 'Hotel', tags: ['tourism=hotel', 'tourism=guest_house'] },\n  car_repair: { niche: 'Auto repair', tags: ['shop=car_repair'] },\n  pharmacy: { niche: 'Pharmacy', tags: ['amenity=pharmacy'] },\n  school: { niche: 'Education', tags: ['amenity=school', 'amenity=college'] },\n  clothes: { niche: 'Clothing store', tags: ['shop=clothes', 'shop=boutique'] },\n  furniture: { niche: 'Furniture store', tags: ['shop=furniture'] },\n};\n\nconst cat = CATEGORIES[CATEGORY];\nif (!cat) throw new Error(`Unknown CATEGORY \"${CATEGORY}\". Use one of: ${Object.keys(CATEGORIES).join(', ')}`);\nreturn [{ json: { city: CITY, category: CATEGORY, niche: cat.niche, tags: cat.tags, radiusKm: RADIUS_KM, limit: LIMIT, onlyWithWebsite: ONLY_WITH_WEBSITE, overpassUrl: OVERPASS_URL } }];"
       }
     },
     {
@@ -37,7 +62,10 @@
       "name": "Find city centre (Nominatim)",
       "type": "n8n-nodes-base.httpRequest",
       "typeVersion": 4.2,
-      "position": [480, 100],
+      "position": [
+        480,
+        100
+      ],
       "retryOnFail": true,
       "maxTries": 3,
       "waitBetweenTries": 3000,
@@ -47,14 +75,32 @@
         "sendQuery": true,
         "queryParameters": {
           "parameters": [
-            { "name": "q", "value": "={{ $json.city }}" },
-            { "name": "format", "value": "json" },
-            { "name": "limit", "value": "1" }
+            {
+              "name": "q",
+              "value": "={{ $json.city }}"
+            },
+            {
+              "name": "format",
+              "value": "json"
+            },
+            {
+              "name": "limit",
+              "value": "1"
+            }
           ]
         },
         "sendHeaders": true,
-        "headerParameters": { "parameters": [{ "name": "User-Agent", "value": "LeadFlow-n8n/1.0 (self-hosted CRM)" }] },
-        "options": { "timeout": 30000 }
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "User-Agent",
+              "value": "LeadFlow-n8n/1.0 (self-hosted CRM)"
+            }
+          ]
+        },
+        "options": {
+          "timeout": 30000
+        }
       }
     },
     {
@@ -62,7 +108,10 @@
       "name": "Build OpenStreetMap query",
       "type": "n8n-nodes-base.code",
       "typeVersion": 2,
-      "position": [720, 100],
+      "position": [
+        720,
+        100
+      ],
       "parameters": {
         "jsCode": "const s = $('Search settings (edit me)').first().json;\nconst place = $input.first().json;\nif (!place?.lat) throw new Error(`Couldn't find \"${s.city}\" on the map. Try \"City, Country\".`);\nconst around = `around:${Math.round(s.radiusKm * 1000)},${place.lat},${place.lon}`;\nconst websiteFilter = s.onlyWithWebsite ? '[~\"^(website|contact:website|url)$\"~\".\"]' : '';\nconst filters = s.tags.map((t) => { const [k, v] = t.split('='); return `  nwr[\"${k}\"=\"${v}\"]${websiteFilter}(${around});`; }).join('\\n');\nconst query = `[out:json][timeout:90];\\n(\\n${filters}\\n);\\nout center tags ${s.limit * 3};`;\nreturn [{ json: { ...s, query, centre: { lat: place.lat, lon: place.lon, name: place.display_name } } }];"
       }
@@ -72,7 +121,10 @@
       "name": "Query OpenStreetMap",
       "type": "n8n-nodes-base.httpRequest",
       "typeVersion": 4.2,
-      "position": [960, 100],
+      "position": [
+        960,
+        100
+      ],
       "retryOnFail": true,
       "maxTries": 4,
       "waitBetweenTries": 5000,
@@ -80,11 +132,27 @@
         "method": "POST",
         "url": "={{ $json.overpassUrl }}",
         "sendHeaders": true,
-        "headerParameters": { "parameters": [{ "name": "User-Agent", "value": "LeadFlow-n8n/1.0 (self-hosted CRM)" }] },
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "User-Agent",
+              "value": "LeadFlow-n8n/1.0 (self-hosted CRM)"
+            }
+          ]
+        },
         "sendBody": true,
         "contentType": "form-urlencoded",
-        "bodyParameters": { "parameters": [{ "name": "data", "value": "={{ $json.query }}" }] },
-        "options": { "timeout": 100000 }
+        "bodyParameters": {
+          "parameters": [
+            {
+              "name": "data",
+              "value": "={{ $json.query }}"
+            }
+          ]
+        },
+        "options": {
+          "timeout": 100000
+        }
       }
     },
     {
@@ -92,7 +160,10 @@
       "name": "Convert to leads",
       "type": "n8n-nodes-base.code",
       "typeVersion": 2,
-      "position": [1200, 100],
+      "position": [
+        1200,
+        100
+      ],
       "parameters": {
         "jsCode": "const s = $('Build OpenStreetMap query').first().json;\nconst elements = $input.first().json.elements ?? [];\nconst cityName = s.city.split(',')[0].trim();\nconst seen = new Set();\n// A Facebook/Instagram page or link-in-bio in the website tag isn't a website.\nconst SOCIAL = /^https?:\\/\\/([^/]+\\.)?(facebook\\.com|fb\\.com|instagram\\.com|linktr\\.ee|wa\\.me)([/?#]|$)/i;\nconst leads = [];\nfor (const el of elements) {\n  const t = el.tags ?? {};\n  const name = t['name:en'] || t.name || t.brand;\n  if (!name) continue;\n  const listed = t.website || t['contact:website'] || t.url || null;\n  const social = listed && SOCIAL.test(listed) ? listed : null;\n  const website = social ? null : listed;\n  const phone = t.phone || t['contact:phone'] || t['contact:mobile'] || null;\n  // No website, phone, email or social page → no way to reach them.\n  if (!listed && !phone && !t.email && !t['contact:email'] && !t['contact:facebook'] && !t['contact:instagram']) continue;\n  const key = (website || social || name).toLowerCase();\n  if (seen.has(key)) continue;\n  seen.add(key);\n  const address = [t['addr:housenumber'], t['addr:street'], t['addr:suburb'], t['addr:city']].filter(Boolean).join(', ');\n  leads.push({\n    name,\n    company: name,\n    website,\n    phone: phone ? phone.split(';')[0] : null,\n    email: t.email || t['contact:email'] || null,\n    facebook: t['contact:facebook'] || (social && /facebook|fb\\.com/i.test(social) ? social : null),\n    instagram: t['contact:instagram'] || (social && /instagram/i.test(social) ? social : null),\n    city: t['addr:city'] || cityName,\n    niche: s.niche,\n    source: 'OpenStreetMap',\n    // No website is the clearest sign a local business needs one; the score counts it.\n    ...(website ? {} : { intent: [social ? 'Only a social media page, no website (OpenStreetMap)' : 'No website listed (OpenStreetMap)'], needs: ['web'] }),\n    notes: [address && `Address: ${address}`, t.opening_hours && `Hours: ${t.opening_hours}`, `OSM: https://www.openstreetmap.org/${el.type}/${el.id}`].filter(Boolean).join('\\n'),\n  });\n  if (leads.length >= s.limit) break;\n}\n// Nothing found → stop here (nothing is sent to LeadFlow).\nif (!leads.length) return [];\nreturn [{ json: { leads, count: leads.length } }];"
       }
@@ -102,26 +173,160 @@
       "name": "Send to LeadFlow",
       "type": "n8n-nodes-base.httpRequest",
       "typeVersion": 4.2,
-      "position": [1440, 100],
+      "position": [
+        1440,
+        100
+      ],
       "parameters": {
         "method": "POST",
         "url": "={{ $env.LEADFLOW_API }}/leads",
         "sendHeaders": true,
-        "headerParameters": { "parameters": [{ "name": "Authorization", "value": "=Bearer {{ $env.LEADFLOW_TOKEN }}" }] },
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Authorization",
+              "value": "=Bearer {{ $env.LEADFLOW_TOKEN }}"
+            }
+          ]
+        },
         "sendBody": true,
         "specifyBody": "json",
         "jsonBody": "={{ JSON.stringify({ leads: $json.leads, onDuplicate: 'skip', tags: ['osm'], source: 'OpenStreetMap' }) }}",
-        "options": { "timeout": 120000 }
+        "options": {
+          "timeout": 120000
+        }
+      }
+    },
+    {
+      "id": "902b4c9f-5e0c-4739-83b0-16d31082e648",
+      "name": "Run from LeadFlow",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [
+        -240,
+        340
+      ],
+      "webhookId": "917d2d98-2a70-4adc-81dd-2e8263fb7727",
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "leadflow-run-osm",
+        "responseMode": "onReceived",
+        "options": {}
+      }
+    },
+    {
+      "id": "9cc04d7b-56bd-47f6-848e-672150c4db81",
+      "name": "Check LeadFlow signature",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        0,
+        340
+      ],
+      "parameters": {
+        "jsCode": "// \"Run now\" on LeadFlow's Automations page. Requests are signed like LeadFlow's webhook events:\n// X-LeadFlow-Signature is an HMAC-SHA256 of the body made with LEADFLOW_WEBHOOK_SECRET (Settings → Integrations).\n// Unsigned, stale (over 10 min) or repeated requests are ignored.\nconst crypto = require('crypto');\nconst secret = $env.LEADFLOW_WEBHOOK_SECRET;\nif (!secret) throw new Error('Set LEADFLOW_WEBHOOK_SECRET to the signing secret from LeadFlow → Settings → Integrations, then restart n8n.');\nconst item = $input.first();\n// LeadFlow sends compact JSON, so re-serialising the parsed body gives back the exact signed bytes.\nconst body = JSON.stringify(item.json.body ?? {});\nconst expected = Buffer.from('sha256=' + crypto.createHmac('sha256', secret).update(body).digest('hex'));\nconst given = Buffer.from(String(item.json.headers?.['x-leadflow-signature'] ?? ''));\nif (given.length !== expected.length || !crypto.timingSafeEqual(given, expected)) return [];\n\nconst payload = item.json.body;\nconst now = Date.now();\nconst age = now - Date.parse(payload.sentAt ?? '');\nif (!(age >= -60 * 1000 && age <= 10 * 60 * 1000)) return [];\nconst memory = $getWorkflowStaticData('global');\nmemory.runs = memory.runs || {};\nfor (const [runId, at] of Object.entries(memory.runs)) if (now - at > 24 * 60 * 60 * 1000) delete memory.runs[runId];\nif (!payload.id || memory.runs[payload.id]) return [];\nmemory.runs[payload.id] = now;\nif (payload.automation !== 'osm') return [];\nreturn [{ json: { settings: payload.settings ?? {} } }];"
       }
     }
   ],
   "connections": {
-    "Run now": { "main": [[{ "node": "Search settings (edit me)", "type": "main", "index": 0 }]] },
-    "Every Monday 09:00": { "main": [[{ "node": "Search settings (edit me)", "type": "main", "index": 0 }]] },
-    "Search settings (edit me)": { "main": [[{ "node": "Find city centre (Nominatim)", "type": "main", "index": 0 }]] },
-    "Find city centre (Nominatim)": { "main": [[{ "node": "Build OpenStreetMap query", "type": "main", "index": 0 }]] },
-    "Build OpenStreetMap query": { "main": [[{ "node": "Query OpenStreetMap", "type": "main", "index": 0 }]] },
-    "Query OpenStreetMap": { "main": [[{ "node": "Convert to leads", "type": "main", "index": 0 }]] },
-    "Convert to leads": { "main": [[{ "node": "Send to LeadFlow", "type": "main", "index": 0 }]] }
+    "Run now": {
+      "main": [
+        [
+          {
+            "node": "Search settings (edit me)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Every Monday 09:00": {
+      "main": [
+        [
+          {
+            "node": "Search settings (edit me)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Search settings (edit me)": {
+      "main": [
+        [
+          {
+            "node": "Find city centre (Nominatim)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Find city centre (Nominatim)": {
+      "main": [
+        [
+          {
+            "node": "Build OpenStreetMap query",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Build OpenStreetMap query": {
+      "main": [
+        [
+          {
+            "node": "Query OpenStreetMap",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Query OpenStreetMap": {
+      "main": [
+        [
+          {
+            "node": "Convert to leads",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Convert to leads": {
+      "main": [
+        [
+          {
+            "node": "Send to LeadFlow",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Run from LeadFlow": {
+      "main": [
+        [
+          {
+            "node": "Check LeadFlow signature",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Check LeadFlow signature": {
+      "main": [
+        [
+          {
+            "node": "Search settings (edit me)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
   }
 }

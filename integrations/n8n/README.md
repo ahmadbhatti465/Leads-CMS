@@ -47,13 +47,13 @@ docker compose exec n8n n8n import:workflow --separate --input=/workflows
 
 | File | What it does | Trigger |
 |---|---|---|
-| `01-find-leads-openstreetmap.json` | Searches **OpenStreetMap** (free, legal open data) for a business category in a city — e.g. dentists in Lahore — keeps those with a website, and adds them to LeadFlow (duplicates skipped, tagged `osm`). Edit the **Search settings** node: `CITY`, `CATEGORY`, `LIMIT`. Set `ONLY_WITH_WEBSITE = false` to also add businesses that have only a phone, email or Facebook/Instagram page: they get a *"No website listed"* signal and a web need, so they score as website prospects. Businesses with no way to reach them are skipped. | Manual, or every Monday 09:00 when activated |
+| `01-find-leads-openstreetmap.json` | Searches **OpenStreetMap** (free, legal open data) for a business category in a city — e.g. dentists in Lahore — keeps those with a website, and adds them to LeadFlow (duplicates skipped, tagged `osm`). Edit the **Search settings** node: `CITY`, `CATEGORY`, `LIMIT`. Set `ONLY_WITH_WEBSITE = false` to also add businesses that have only a phone, email or Facebook/Instagram page: they get a *"No website listed"* signal and a web need, so they score as website prospects. Businesses with no way to reach them are skipped. | Manual, LeadFlow's **Run now**, or a weekly schedule (disabled by default) |
 | `02-new-lead-enrich-and-audit.json` | Needs `LEADFLOW_WEBHOOK_SECRET` (see below). When LeadFlow adds a lead, visits the lead's **own website** (homepage + /contact) to find a public business email, saves it, then runs LeadFlow's **free website audit** so the lead gets a problem list and score automatically. LeadFlow's own worker now quick-audits new leads anyway (Settings → Outreach → Auto-audit), so the audit step here is optional; the email lookup is still useful. | LeadFlow webhook (`lead.created`) |
 | `03-import-email-replies-imap.json` | Reads new messages in your inbox (**read-only** IMAP; nothing is marked read or sent). Replies from known leads are logged in LeadFlow, their sequence pauses, and (with an AI key) the reply is classified with a suggested answer waiting on Today. Others are ignored. | IMAP (needs an IMAP credential) |
 | `04-bookings-to-meetings.json` | Needs `BOOKING_WEBHOOK_TOKEN` (see below). Cal.com / Calendly booking webhook → logs the meeting on the lead (creates the lead if new), moves it to Call Booked, pauses its sequence. You get a reminder 30 min before. | Webhook `/webhook/booking` |
-| `05-find-companies-hiring-hn.json` | Reads this month's **"Ask HN: Who is hiring?"** thread through Hacker News' official search API (free, no key). It keeps companies hiring for a role you offer (React / Flutter / DevOps / QA / ML / designer / SEO …), takes their own website (job boards and ATS links are ignored; a company email domain is the fallback), and adds them with a buying signal like *"Hiring: android developer (HN Who is hiring, October 2026)"* and the matching service need. The score counts both. Edit **Search settings**: `SERVICES`, `LOCATION_REGEX` (e.g. `remote`), `LIMIT`. Tested on the October 2026 thread: 73 of 261 posts matched. | Manual, or monthly on the 2nd at 10:00 |
-| `06-find-startups-show-hn.json` | Finds new products launched on **Show HN** in the last `DAYS` with at least `MIN_POINTS` upvotes and their own website (code hosts, app stores and free `*.vercel.app`-style subdomains skipped; "I built…" hobby posts skipped by default). Adds them with a *"Launched on Show HN"* buying signal, tagged `show-hn`. Early-stage teams often need web, mobile, QA, design or marketing help. | Manual, or every Monday 10:00 |
-| `07-find-startups-yc.json` | Downloads the open **YC company directory** ([yc-oss/api](https://github.com/yc-oss/api): a free, daily-updated copy of Y Combinator's public startup list, no key) and adds active startups from recent batches that are hiring, with their own website and a *"YC Fall 2026 startup, hiring now, team of 5"* buying signal, tagged `yc`. Funded, small teams that often buy web, mobile, design, QA or marketing work. Edit **Search settings**: `MAX_AGE_MONTHS` (12), `HIRING_ONLY`, `MAX_TEAM` (50), `INDUSTRIES` (e.g. `['B2B','Fintech']`), `REGION_REGEX` (e.g. `europe`), `LIMIT`. Tested on the 31 Oct 2026 data: 246 startups match the defaults (24 in Europe, 131 B2B). | Manual, or every Monday 10:30 |
+| `05-find-companies-hiring-hn.json` | Reads this month's **"Ask HN: Who is hiring?"** thread through Hacker News' official search API (free, no key). It keeps companies hiring for a role you offer (React / Flutter / DevOps / QA / ML / designer / SEO …), takes their own website (job boards and ATS links are ignored; a company email domain is the fallback), and adds them with a buying signal like *"Hiring: android developer (HN Who is hiring, October 2026)"* and the matching service need. The score counts both. Edit **Search settings**: `SERVICES`, `LOCATION_REGEX` (e.g. `remote`), `LIMIT`. Tested on the October 2026 thread: 73 of 261 posts matched. | Manual, LeadFlow's **Run now**, or monthly on the 2nd (disabled by default) |
+| `06-find-startups-show-hn.json` | Finds new products launched on **Show HN** in the last `DAYS` with at least `MIN_POINTS` upvotes and their own website (code hosts, app stores and free `*.vercel.app`-style subdomains skipped; "I built…" hobby posts skipped by default). Adds them with a *"Launched on Show HN"* buying signal, tagged `show-hn`. Early-stage teams often need web, mobile, QA, design or marketing help. | Manual, LeadFlow's **Run now**, or weekly (disabled by default) |
+| `07-find-startups-yc.json` | Downloads the open **YC company directory** ([yc-oss/api](https://github.com/yc-oss/api): a free, daily-updated copy of Y Combinator's public startup list, no key) and adds active startups from recent batches that are hiring, with their own website and a *"YC Fall 2026 startup, hiring now, team of 5"* buying signal, tagged `yc`. Funded, small teams that often buy web, mobile, design, QA or marketing work. Edit **Search settings**: `MAX_AGE_MONTHS` (12), `HIRING_ONLY`, `MAX_TEAM` (50), `INDUSTRIES` (e.g. `['B2B','Fintech']`), `REGION_REGEX` (e.g. `europe`), `LIMIT`. Tested on the 31 Oct 2026 data: 246 startups match the defaults (24 in Europe, 131 B2B). | Manual, LeadFlow's **Run now**, or weekly (disabled by default) |
 
 ### Turn on the LeadFlow → n8n webhook (needed for workflow 02)
 
@@ -78,6 +78,26 @@ which `docker-compose.yml` already sets.
 One webhook URL receives every event you tick; each workflow filters for the events it handles
 (look at the first Code node). Add your own workflows on the same webhook — e.g. post `lead.won` to
 Telegram.
+
+### Run the lead finders from LeadFlow (Automations page)
+
+Workflows 01, 05, 06 and 07 each have a **Run from LeadFlow** webhook (`/webhook/leadflow-run-osm`,
+`-hn-hiring`, `-show-hn`, `-yc`). LeadFlow's **Automations** page shows one card per finder with its
+settings (city, kind of business, radius, services, regions, limits…), prefilled with your last values,
+and a **Run now** button.
+
+1. Do the webhook setup above first: the run requests are signed with the same secret, so n8n needs
+   `LEADFLOW_WEBHOOK_SECRET`.
+2. **Activate** workflows 01, 05, 06 and 07 in n8n (or `n8n publish:workflow --id=<id>`, then restart n8n).
+   Their weekly/monthly schedule triggers are disabled in these files, so activating only turns on the
+   webhook; enable a schedule node if you also want automatic runs.
+3. LeadFlow reaches n8n at `N8N_URL`: `http://n8n:5678` in Docker (set in `docker-compose.yml`),
+   `http://localhost:5678` with `npm run dev` (`.env`).
+
+The **Check LeadFlow signature** node drops unsigned or forged requests, requests over 10 minutes old and
+repeated run ids. The values it passes on override the constants in **Search settings (edit me)**, which
+stay the defaults for **Run now** inside n8n. n8n answers as soon as it accepts the run; the leads arrive
+through `POST /leads` a few minutes later, tagged as usual.
 
 ### Workflow 03 (inbox replies)
 

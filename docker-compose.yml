@@ -22,6 +22,8 @@ x-app-env: &app-env
   TRUSTED_PROXY_HOPS: ${TRUSTED_PROXY_HOPS:-1}
   SETUP_TOKEN: ${SETUP_TOKEN:-}
   TZ: ${TZ:-Asia/Karachi}
+  # Where "Run now" on the Automations page reaches n8n. Fixed on purpose: .env's N8N_URL is for npm run dev.
+  N8N_URL: http://n8n:5678
 
 # Three networks: "agents" holds the AI service, which runs headless Chrome against untrusted websites,
 # so it can reach only what it needs (Postgres, and the web app that calls it), not Redis or n8n.

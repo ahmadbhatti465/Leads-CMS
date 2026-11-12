@@ -193,6 +193,9 @@ Cal.com/Calendly bookings into meetings. n8n never sends email either. The two w
 accept authenticated calls: set `LEADFLOW_WEBHOOK_SECRET` (workflow 02) and `BOOKING_WEBHOOK_TOKEN`
 (workflow 04) in `.env` — see the n8n README.
 
+The lead finders can be started from LeadFlow itself: **Automations** (sidebar) has a card per finder
+with its settings and a **Run now** button. Activate workflows 01, 05, 06 and 07 in n8n first.
+
 ---
 
 ## Costs & AI

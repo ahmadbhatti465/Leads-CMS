@@ -41,7 +41,9 @@
             }
           ]
         }
-      }
+      },
+      "disabled": true,
+      "notes": "Disabled so activating the workflow (needed for LeadFlow's Run now) doesn't add weekly runs. Enable it to run on a schedule."
     },
     {
       "id": "7d3f1a52-0007-4c8e-9d07-000000000003",
@@ -53,7 +55,7 @@
         100
       ],
       "parameters": {
-        "jsCode": "// ✏️ Edit these. One run = 1 download of the open YC company directory (yc-oss/api on GitHub Pages:\n// a free, daily-updated copy of YC's public startup directory, no key).\n// Young YC startups have funding and small teams: they often buy web, mobile, design, QA or marketing work.\n\nconst MAX_AGE_MONTHS = 12; // YC batches that started within this many months (YC runs four a year)\nconst HIRING_ONLY = true;  // only startups marked \"hiring\" (a growth signal; downloads the smaller hiring list)\nconst MAX_TEAM = 50;       // skip bigger teams (0 = no limit)\n// Only these industries (empty = all): B2B, Consumer, Fintech, Healthcare, Education, Industrials,\n// Real Estate and Construction, Government\nconst INDUSTRIES = [];\nconst REGION_REGEX = '';   // match against locations/regions (empty = anywhere), e.g. 'europe|united kingdom|remote'\nconst LIMIT = 100;         // max leads sent to LeadFlow per run\n\nreturn [{ json: { maxAgeMonths: MAX_AGE_MONTHS, hiringOnly: HIRING_ONLY, maxTeam: MAX_TEAM, industries: INDUSTRIES, regionRegex: REGION_REGEX, limit: LIMIT } }];"
+        "jsCode": "// ✏️ Edit these. One run = 1 download of the open YC company directory (yc-oss/api on GitHub Pages:\n// \"Run now\" in LeadFlow (Automations page) sends its own values; the ones below are used otherwise.\nconst o = $input.first()?.json?.settings ?? {};\n// a free, daily-updated copy of YC's public startup directory, no key).\n// Young YC startups have funding and small teams: they often buy web, mobile, design, QA or marketing work.\n\nconst MAX_AGE_MONTHS = o.maxAgeMonths ?? 12; // YC batches that started within this many months (YC runs four a year)\nconst HIRING_ONLY = o.hiringOnly ?? true;  // only startups marked \"hiring\" (a growth signal; downloads the smaller hiring list)\nconst MAX_TEAM = o.maxTeam ?? 50;       // skip bigger teams (0 = no limit)\n// Only these industries (empty = all): B2B, Consumer, Fintech, Healthcare, Education, Industrials,\n// Real Estate and Construction, Government\nconst INDUSTRIES = o.industries ?? [];\nconst REGION_REGEX = o.regionRegex ?? '';   // match against locations/regions (empty = anywhere), e.g. 'europe|united kingdom|remote'\nconst LIMIT = o.limit ?? 100;         // max leads sent to LeadFlow per run\n\nreturn [{ json: { maxAgeMonths: MAX_AGE_MONTHS, hiringOnly: HIRING_ONLY, maxTeam: MAX_TEAM, industries: INDUSTRIES, regionRegex: REGION_REGEX, limit: LIMIT } }];"
       }
     },
     {
@@ -126,6 +128,36 @@
           "timeout": 120000
         }
       }
+    },
+    {
+      "id": "191c5105-a7a0-42bf-b3f7-5a8fc45cc004",
+      "name": "Run from LeadFlow",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [
+        -240,
+        340
+      ],
+      "webhookId": "d134a8c9-0a0b-4fe9-b2ac-65afe759bfc4",
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "leadflow-run-yc",
+        "responseMode": "onReceived",
+        "options": {}
+      }
+    },
+    {
+      "id": "0ebde6d7-301e-497f-8e3f-129b13bb65a5",
+      "name": "Check LeadFlow signature",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        0,
+        340
+      ],
+      "parameters": {
+        "jsCode": "// \"Run now\" on LeadFlow's Automations page. Requests are signed like LeadFlow's webhook events:\n// X-LeadFlow-Signature is an HMAC-SHA256 of the body made with LEADFLOW_WEBHOOK_SECRET (Settings → Integrations).\n// Unsigned, stale (over 10 min) or repeated requests are ignored.\nconst crypto = require('crypto');\nconst secret = $env.LEADFLOW_WEBHOOK_SECRET;\nif (!secret) throw new Error('Set LEADFLOW_WEBHOOK_SECRET to the signing secret from LeadFlow → Settings → Integrations, then restart n8n.');\nconst item = $input.first();\n// LeadFlow sends compact JSON, so re-serialising the parsed body gives back the exact signed bytes.\nconst body = JSON.stringify(item.json.body ?? {});\nconst expected = Buffer.from('sha256=' + crypto.createHmac('sha256', secret).update(body).digest('hex'));\nconst given = Buffer.from(String(item.json.headers?.['x-leadflow-signature'] ?? ''));\nif (given.length !== expected.length || !crypto.timingSafeEqual(given, expected)) return [];\n\nconst payload = item.json.body;\nconst now = Date.now();\nconst age = now - Date.parse(payload.sentAt ?? '');\nif (!(age >= -60 * 1000 && age <= 10 * 60 * 1000)) return [];\nconst memory = $getWorkflowStaticData('global');\nmemory.runs = memory.runs || {};\nfor (const [runId, at] of Object.entries(memory.runs)) if (now - at > 24 * 60 * 60 * 1000) delete memory.runs[runId];\nif (!payload.id || memory.runs[payload.id]) return [];\nmemory.runs[payload.id] = now;\nif (payload.automation !== 'yc') return [];\nreturn [{ json: { settings: payload.settings ?? {} } }];"
+      }
     }
   ],
   "connections": {
@@ -178,6 +210,28 @@
         [
           {
             "node": "Send to LeadFlow",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Run from LeadFlow": {
+      "main": [
+        [
+          {
+            "node": "Check LeadFlow signature",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Check LeadFlow signature": {
+      "main": [
+        [
+          {
+            "node": "Search settings (edit me)",
             "type": "main",
             "index": 0
           }
