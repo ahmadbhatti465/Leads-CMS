@@ -52,6 +52,7 @@ export function signPayload(secret: string, body: string) {
 // Retry schedule after a failed attempt (minutes): 1, 5, 30, 2 h, 6 h → 6 attempts over ~8.5 hours.
 const RETRY_DELAYS_MIN = [1, 5, 30, 120, 360];
 const FAILED_KEEP_MS = 7 * 86_400_000;
+const RETRY_PASS_MS = 30_000;
 
 /** When to try again after `attempts` failed attempts, or null when it's time to give up. */
 export function nextRetryAt(attempts: number, now = new Date()): Date | null {
@@ -137,13 +138,22 @@ export async function retryWebhooks(now = new Date()) {
     take: 50,
   });
   let sent = 0;
+  // This runs inside the worker's minute tick (reminders, digests): an n8n that accepts connections but
+  // never answers would cost 10 s per row. So once a user's endpoint fails, their other rows wait for the
+  // next tick (still due, untouched), and the whole pass stops after RETRY_PASS_MS.
+  const down = new Set<string>();
+  const started = Date.now();
   for (const d of due) {
+    if (Date.now() - started > RETRY_PASS_MS) break;
+    if (down.has(d.userId)) continue;
     // Claim the row first so an overlapping run can't send the same attempt twice.
     const { count } = await prisma.webhookDelivery.updateMany({
       where: { id: d.id, status: "PENDING", nextAttemptAt: d.nextAttemptAt },
       data: { nextAttemptAt: new Date(now.getTime() + 10 * 60_000) },
     });
-    if (count && (await deliver(d)).ok) sent++;
+    if (!count) continue;
+    if ((await deliver(d)).ok) sent++;
+    else down.add(d.userId);
   }
   return { due: due.length, sent };
 }

@@ -822,7 +822,9 @@ move to Call Booked, pause sequences). Full reference: `integrations/n8n/README.
 app. A failed attempt (network error or non-2xx) is retried by the worker's minute tick
 (`retryWebhooks`) after 1 min, 5 min, 30 min, 2 h and 6 h; rows are claimed before sending so
 nothing goes out twice, delivered rows are deleted, and events that ran out of attempts stay as
-FAILED for 7 days and are listed in Settings → Integrations. `id` is stable across retries and
+FAILED for 7 days and are listed in Settings → Integrations. So a hanging n8n can't stall the
+minute tick (reminders, digests), a retry pass stops trying a user's endpoint after its first
+failure (their other rows wait, untouched, for the next tick) and ends after 30 s. `id` is stable across retries and
 `sentAt` is fresh on each attempt, which lets receivers drop duplicates and replays. Events
 are emitted from lead create/import, stage changes, quick-log replies and meetings, reply
 classification and the worker's due-task check. Events raised inside a database transaction are

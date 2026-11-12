@@ -98,7 +98,9 @@ export async function saveYoutubeKey(input: z.input<typeof youtubeKeySchema>): P
   if (!parsed.success) return firstIssue(parsed.error);
   const { key } = parsed.data;
   try {
-    const res = await fetch(`https://www.googleapis.com/youtube/v3/channels?part=id&forHandle=%40YouTube&key=${encodeURIComponent(key)}`, {
+    // Key in a header, not the URL (URLs end up in logs), same as the AI service.
+    const res = await fetch("https://www.googleapis.com/youtube/v3/channels?part=id&forHandle=%40YouTube", {
+      headers: { "X-Goog-Api-Key": key },
       signal: AbortSignal.timeout(10_000),
     });
     if (!res.ok) {
