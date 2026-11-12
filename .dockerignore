@@ -11,3 +11,10 @@
 backups
 packages/db/src/generated
 apps/web/tsconfig.tsbuildinfo
+
+# Not needed inside any image (n8n mounts integrations/ at run time).
+**/*.test.ts
+**/tests
+integrations
+*.md
+!README.md

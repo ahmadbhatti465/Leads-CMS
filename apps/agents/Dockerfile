@@ -12,9 +12,16 @@ FROM python:3.12-slim
 ENV PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1 PIP_NO_CACHE_DIR=1 \
     CHROME_PATH=/usr/bin/chromium AGENTS_HOST=0.0.0.0 AGENTS_PORT=8000
 
-RUN apt-get update \
+# Downloaded packages are cached between builds (the slim image deletes them by default). Docs, man pages
+# and Chromium's UI translations aren't used by headless Chrome, so they're removed in the same layer.
+RUN --mount=type=cache,target=/var/cache/apt,sharing=locked \
+    --mount=type=cache,target=/var/lib/apt,sharing=locked \
+    rm -f /etc/apt/apt.conf.d/docker-clean \
+ && echo 'Binary::apt::APT::Keep-Downloaded-Packages "true";' > /etc/apt/apt.conf.d/keep-cache \
+ && apt-get update \
  && apt-get install -y --no-install-recommends chromium fonts-liberation ca-certificates \
- && rm -rf /var/lib/apt/lists/*
+ && rm -rf /usr/share/doc/* /usr/share/man/* /usr/share/info/* \
+ && find /usr/lib/chromium/locales -type f ! -name 'en-US.pak' -delete
 
 WORKDIR /app
 
@@ -22,10 +29,12 @@ WORKDIR /app
 COPY --from=lighthouse /usr/local/bin/node /usr/local/bin/node
 COPY --from=lighthouse /lighthouse ./lighthouse
 
-COPY pyproject.toml ./
-COPY app ./app
+# Dependencies first (only pyproject.toml), so editing the code doesn't reinstall ~500 MB of packages.
 # Cache downloads across builds and retry flaky connections.
+COPY pyproject.toml ./
 RUN --mount=type=cache,target=/root/.cache/pip PIP_NO_CACHE_DIR=0 pip install --retries 10 --timeout 120 .
+COPY app ./app
+RUN pip install --no-deps --force-reinstall --no-cache-dir .
 COPY prompts ./prompts
 
 # Run as an unprivileged user: Chromium loads untrusted websites (with --no-sandbox, which containers

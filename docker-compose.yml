@@ -70,6 +70,8 @@ services:
       retries: 20
 
   web:
+    # Built once; the worker runs the same image with another command.
+    image: leadflow-app:latest
     build:
       context: .
       dockerfile: apps/web/Dockerfile
@@ -93,9 +95,8 @@ services:
       start_period: 60s
 
   worker:
-    build:
-      context: .
-      dockerfile: apps/web/Dockerfile
+    image: leadflow-app:latest
+    pull_policy: never # built by the web service
     restart: unless-stopped
     command: ["npm", "run", "worker", "-w", "@leadflow/web"]
     environment: *app-env
