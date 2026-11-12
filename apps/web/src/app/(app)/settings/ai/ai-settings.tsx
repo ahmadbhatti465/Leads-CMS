@@ -37,7 +37,7 @@ const AGENT_LABELS: Record<string, { label: string; hint: string }> = {
   reply_classifier: { label: "Reply classifier", hint: "Classifies pasted replies (cheap model is fine)" },
 };
 
-const PROVIDER_LABELS: Record<AiProvider, string> = { OPENAI: "OpenAI", GEMINI: "Gemini", ANTHROPIC: "Claude", OPENCODE: "OpenCode" };
+const PROVIDER_LABELS: Record<AiProvider, string> = { OPENROUTER: "OpenRouter", GEMINI: "Gemini", OPENCODE: "OpenCode" };
 
 function ProviderCard({ view, onModels }: { view: ProviderView; onModels: (models: string[]) => void }) {
   const [key, setKey] = useState("");
@@ -261,7 +261,7 @@ function PrefsForm({ prefs, models }: { prefs: AiPrefsInput; models: Record<AiPr
 }
 
 export function AiSettings({ providers, prefs }: { providers: ProviderView[]; prefs: AiPrefsInput }) {
-  const [models, setModels] = useState<Record<AiProvider, string[]>>({ OPENAI: [], GEMINI: [], ANTHROPIC: [], OPENCODE: [] });
+  const [models, setModels] = useState<Record<AiProvider, string[]>>({ OPENROUTER: [], GEMINI: [], OPENCODE: [] });
 
   return (
     <div className="grid gap-6">

@@ -9,7 +9,7 @@ end to end; [integrations/n8n/README.md](integrations/n8n/README.md) for the aut
 1. **The app never sends email or messages.** No Gmail API, SMTP, Resend, Twilio, social APIs that
    post. It writes drafts; the user sends them and clicks **Mark as sent**. Replies are pasted in
    (or read read-only from IMAP by n8n). This applies to n8n workflows too.
-2. **Free and self-hosted only, except AI model APIs** (user's own OpenAI / Gemini / Anthropic keys).
+2. **Free and self-hosted only, except AI model APIs** (user's own OpenRouter / Gemini / OpenCode Zen keys).
    No paid SaaS, no paid tiers. Only open-source libraries.
 3. **No bot scraping** of Google Maps, LinkedIn, Instagram, Facebook; no CAPTCHA bypass. Lead
    sources: OpenStreetMap, official free APIs, the businesses' own websites.

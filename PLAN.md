@@ -1,7 +1,7 @@
 # LeadFlow — Build Plan
 
 AI outreach CRM for a freelance SEO / web developer. Self-hosted, free/open-source everywhere
-except the AI model APIs (user's own OpenAI / Gemini / Anthropic keys).
+except the AI model APIs (user's own OpenRouter / Gemini / OpenCode Zen keys).
 
 ## Hard rules
 
@@ -63,7 +63,7 @@ except the AI model APIs (user's own OpenAI / Gemini / Anthropic keys).
 | Auth | Auth.js (next-auth v5) credentials provider, bcrypt hashes, JWT session cookie, built-in CSRF |
 | DB | PostgreSQL 17 + pgvector, Prisma 7 (`@prisma/adapter-pg`) |
 | Jobs | BullMQ + Redis 7 |
-| Agents | Python 3.12, FastAPI, LangGraph (+ `langgraph-checkpoint-postgres`), LangChain (`langchain-openai`, `langchain-google-genai`, `langchain-anthropic`), fastembed |
+| Agents | Python 3.12, FastAPI, LangGraph (+ `langgraph-checkpoint-postgres`), LangChain (`langchain-openai` for OpenRouter + OpenCode, `langchain-google-genai`), fastembed |
 | Audit | httpx, BeautifulSoup, trafilatura, Lighthouse CLI + Chromium (in agents image) |
 | PDF | `@react-pdf/renderer` (audit export) |
 | Import | papaparse (CSV), SheetJS `xlsx` community build (XLSX), libphonenumber-js |
@@ -83,7 +83,7 @@ so team members can be added later.
 |---|---|
 | User | email (unique), passwordHash, name, role |
 | Settings | userId (1:1), profile (myName, signature, services, offeredServices[], portfolioLinks, pastResults), bookingLink, youtubeApiKeyEnc/Last4, dailyEmailLimit, timezone (Asia/Karachi), workingHours, defaultCountry (PK), defaultProvider/model, agentOverrides (json), monthlyBudgetUsd, optOutFooterEnabled/Text, preferredNiches[], autoTriage, deepAuditMinScore, deepAuditAi, telegramChatId, telegramTokenEnc, digestTime, digestLastSentOn, quietHours, integrationTokenHash/Last4/UsedAt (n8n API token, SHA-256 only), webhookUrl, webhookSecretEnc, webhookEvents[] |
-| ApiKey | userId, provider (OPENAI/GEMINI/ANTHROPIC/OPENCODE, unique per user), ciphertext, iv, tag, last4, lastTestedAt, lastTestOk |
+| ApiKey | userId, provider (GEMINI/OPENCODE/OPENROUTER, unique per user), ciphertext, iv, tag, last4, lastTestedAt, lastTestOk |
 | PipelineStage | userId, name, key, order, color, isWon, isLost |
 | Lead | userId, name, firstName, company, email, phone, website, websiteDomain, country, city, niche, source, notes, problemFound, needs[] (service keys), triageRequestedAt, intentSignals[], sourceNeeds[], score, scoreReason, dealValue, stageId, nextFollowUpAt, lastContactedAt, customValues (json), deletedAt (soft delete) — indexes on (userId, stageId), email, phone, websiteDomain, nextFollowUpAt, score |
 | LeadSocial | leadId, platform (INSTAGRAM/FACEBOOK/LINKEDIN/X/TIKTOK/YOUTUBE/OTHER), url, resolves (bool?), checkedAt |
@@ -353,9 +353,10 @@ Fixed on the way: BullMQ 6 rejects `:` in job ids, so `deep-audit:` / `ai-draft:
 Next ideas: deal-size estimate per need (needs a price list); PDF export of the social audit.
 
 **Open items**
-- [ ] AI keys: the saved OpenCode Zen key (default provider) is valid but returns 403 "This API key can't
-      call models" until billing details/credits are added at opencode.ai (checked 2026-11-12). Until then
-      AI buttons fail with that message; add billing there, or add an Anthropic/OpenAI/Gemini key.
+- [x] AI keys (2026-11-13): OpenRouter replaces OpenAI and Anthropic (migration
+      `20261113000000_openrouter_provider`). The OpenRouter key is saved, verified and the default provider
+      (`nvidia/nemotron-3.5-lightning:free`, $0, text-only — screenshot social audits need a vision model).
+      A real reply classification ran through it. The OpenCode key still can't call models (needs billing).
 - [ ] n8n: create the owner account at http://localhost:5678; add an IMAP credential to activate workflow 03;
       set the webhook in Settings → Integrations (`http://localhost:5678/webhook/leadflow`) and activate
       02/04 (the DB re-seed cleared the webhook; the integration token was restored from `.env`).

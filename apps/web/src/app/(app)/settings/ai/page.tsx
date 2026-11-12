@@ -41,10 +41,9 @@ export default async function AiSettingsPage() {
       prefs={{
         defaultProvider: settings.defaultProvider,
         defaultModels: {
-          OPENAI: savedModels.OPENAI || DEFAULT_MODELS.OPENAI,
           GEMINI: savedModels.GEMINI || DEFAULT_MODELS.GEMINI,
-          ANTHROPIC: savedModels.ANTHROPIC || DEFAULT_MODELS.ANTHROPIC,
           OPENCODE: savedModels.OPENCODE || DEFAULT_MODELS.OPENCODE,
+          OPENROUTER: savedModels.OPENROUTER || DEFAULT_MODELS.OPENROUTER,
         },
         agentOverrides: Object.fromEntries(
           AGENT_NAMES.map((a) => [a, { provider: overrides[a]?.provider ?? "", model: overrides[a]?.model ?? "" }]),

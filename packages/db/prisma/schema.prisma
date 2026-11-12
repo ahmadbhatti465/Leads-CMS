@@ -19,10 +19,9 @@ enum Role {
 }
 
 enum AiProvider {
-  OPENAI
   GEMINI
-  ANTHROPIC
   OPENCODE
+  OPENROUTER
 }
 
 enum SocialPlatform {
@@ -199,8 +198,8 @@ model Settings {
   workDays      Int[]  @default([1, 2, 3, 4, 5, 6]) // 0 = Sunday
 
   // AI
-  defaultProvider  AiProvider @default(ANTHROPIC)
-  defaultModels    Json       @default("{}") // { OPENAI: "...", GEMINI: "...", ANTHROPIC: "..." }
+  defaultProvider  AiProvider @default(OPENROUTER)
+  defaultModels    Json       @default("{}") // { GEMINI: "...", OPENCODE: "...", OPENROUTER: "..." }
   agentOverrides   Json       @default("{}") // { script_writer: { provider, model }, ... }
   monthlyBudgetUsd Decimal?   @db.Decimal(10, 2)
   budgetHardStop   Boolean    @default(false) // refuse AI calls once the monthly budget is spent

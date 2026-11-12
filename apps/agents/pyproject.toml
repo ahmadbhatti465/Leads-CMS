@@ -14,7 +14,6 @@ dependencies = [
   "langchain-core~=1.7",
   "langchain-openai~=1.7",
   "langchain-google-genai~=4.4",
-  "langchain-anthropic~=1.7",
   "psycopg[binary]~=3.3",
   "psycopg-pool~=3.3",
   "httpx~=0.28",

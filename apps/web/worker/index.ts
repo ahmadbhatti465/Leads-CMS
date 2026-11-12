@@ -103,7 +103,9 @@ async function main() {
     });
     w.on("failed", (job, err) => log(`✗ ${job?.name}`, err.message));
   }
-  log(`started — queue "${QUEUE}" on ${process.env.REDIS_URL ?? "redis://127.0.0.1:6379"}`);
+  // The URL carries the Redis password: log only where it points.
+  const redis = new URL(process.env.REDIS_URL ?? "redis://127.0.0.1:6379");
+  log(`started — queue "${QUEUE}" on redis://${redis.host}`);
 
   // Run a tick right away so a freshly started worker catches up immediately.
   await queue.add("sequence-tick", {}, { jobId: "sequence-tick-startup", removeOnComplete: true, removeOnFail: true });

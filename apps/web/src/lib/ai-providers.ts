@@ -2,23 +2,17 @@ import "server-only";
 import type { AiProvider } from "@leadflow/db";
 
 export const PROVIDERS: Record<AiProvider, { label: string; keyPrefix: string; docsUrl: string; keysUrl: string }> = {
-  OPENAI: {
-    label: "OpenAI",
-    keyPrefix: "sk-",
-    docsUrl: "https://platform.openai.com/docs/models",
-    keysUrl: "https://platform.openai.com/api-keys",
+  OPENROUTER: {
+    label: "OpenRouter",
+    keyPrefix: "sk-or-",
+    docsUrl: "https://openrouter.ai/models",
+    keysUrl: "https://openrouter.ai/settings/keys",
   },
   GEMINI: {
     label: "Google Gemini",
     keyPrefix: "AI",
     docsUrl: "https://ai.google.dev/gemini-api/docs/models",
     keysUrl: "https://aistudio.google.com/apikey",
-  },
-  ANTHROPIC: {
-    label: "Anthropic Claude",
-    keyPrefix: "sk-ant-",
-    docsUrl: "https://docs.anthropic.com/en/docs/about-claude/models",
-    keysUrl: "https://console.anthropic.com/settings/keys",
   },
   OPENCODE: {
     label: "OpenCode Zen",
@@ -30,6 +24,9 @@ export const PROVIDERS: Record<AiProvider, { label: string; keyPrefix: string; d
 
 /** OpenCode Zen's OpenAI-compatible gateway; the agents service uses the same base URL. */
 export const OPENCODE_BASE_URL = "https://opencode.ai/inference/openai/v1";
+
+/** OpenRouter's OpenAI-compatible API; the agents service uses the same base URL. */
+export const OPENROUTER_BASE_URL = "https://openrouter.ai/api/v1";
 
 export type TestResult = { ok: boolean; message: string; models: string[] };
 
@@ -55,21 +52,17 @@ export async function testProviderKey(provider: AiProvider, apiKey: string): Pro
   const signal = AbortSignal.timeout(15_000);
   let res: Response;
   try {
-    if (provider === "OPENAI") {
-      res = await fetch("https://api.openai.com/v1/models", { headers: { Authorization: `Bearer ${apiKey}` }, signal });
+    if (provider === "OPENROUTER") {
+      // Its model list is public, so the key is checked with /key (401 for a bad one); models are listed after.
+      res = await fetch(`${OPENROUTER_BASE_URL}/key`, { headers: { Authorization: `Bearer ${apiKey}` }, signal });
     } else if (provider === "GEMINI") {
       res = await fetch("https://generativelanguage.googleapis.com/v1beta/models?pageSize=200", {
         headers: { "x-goog-api-key": apiKey },
         signal,
       });
-    } else if (provider === "OPENCODE") {
-      // Listing works without a key but returns 401 for a bad one, so this still validates it.
-      res = await fetch(`${OPENCODE_BASE_URL}/models`, { headers: { Authorization: `Bearer ${apiKey}` }, signal });
     } else {
-      res = await fetch("https://api.anthropic.com/v1/models?limit=100", {
-        headers: { "x-api-key": apiKey, "anthropic-version": "2023-06-01" },
-        signal,
-      });
+      // OpenCode: listing works without a key but returns 401 for a bad one, so this still validates it.
+      res = await fetch(`${OPENCODE_BASE_URL}/models`, { headers: { Authorization: `Bearer ${apiKey}` }, signal });
     }
   } catch (err) {
     const timedOut = err instanceof Error && err.name === "TimeoutError";
@@ -85,19 +78,23 @@ export async function testProviderKey(provider: AiProvider, apiKey: string): Pro
 
   let models: string[] = [];
   try {
+    if (provider === "OPENROUTER") {
+      // Only models that can take tools: every agent asks for structured output through tool calling.
+      const list = await fetch(`${OPENROUTER_BASE_URL}/models`, { signal: AbortSignal.timeout(15_000) }).then((r) => r.json());
+      models = (list.data ?? [])
+        .filter((m: { supported_parameters?: string[] }) => m.supported_parameters?.includes("tools"))
+        .map((m: { id: string }) => m.id);
+      models.sort().reverse();
+      return { ok: true, message: `Connected. ${models.length} models with tool support available.`, models };
+    }
     const json = JSON.parse(text);
     if (provider === "GEMINI") {
       models = (json.models ?? [])
         .filter((m: { supportedGenerationMethods?: string[] }) => m.supportedGenerationMethods?.includes("generateContent"))
         .map((m: { name: string }) => m.name.replace(/^models\//, ""));
     } else {
-      models = (json.data ?? []).map((m: { id: string }) => m.id);
-      if (provider === "OPENAI") {
-        // Keep text-generation models; drop embeddings, audio, image, moderation, etc.
-        models = models.filter((id) => /^(gpt|o\d|chatgpt)/.test(id) && !/(audio|realtime|tts|transcribe|image|search|embedding)/.test(id));
-      } else if (provider === "OPENCODE") {
-        models = (json.data ?? []).filter((m: { type?: string }) => !m.type || m.type === "chat").map((m: { id: string }) => m.id);
-      }
+      // OpenCode
+      models = (json.data ?? []).filter((m: { type?: string }) => !m.type || m.type === "chat").map((m: { id: string }) => m.id);
     }
   } catch {
     // Listing parsed badly but the key worked — still a success.

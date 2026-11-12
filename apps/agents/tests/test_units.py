@@ -102,8 +102,8 @@ def test_error_messages_are_friendly():
     class E(Exception):
         status_code = 401
 
-    assert "invalid" in explain_error("OPENAI", E("Incorrect API key provided"))
-    assert "out of credit" in explain_error("ANTHROPIC", Exception("Your credit balance is too low"))
+    assert "invalid" in explain_error("OPENROUTER", E("Incorrect API key provided"))
+    assert "out of credit" in explain_error("GEMINI", Exception("Your credit balance is too low"))
     assert "rate limit" in explain_error("GEMINI", Exception("429 RESOURCE_EXHAUSTED"))
 
 
@@ -139,12 +139,12 @@ async def test_runner_falls_back_to_next_provider(monkeypatch):
         status_code = 401
 
     outcomes = {
-        "OPENAI": AuthError("bad key"),
+        "OPENROUTER": AuthError("bad key"),
         "GEMINI": {"raw": Raw(), "parsed": ResearchResult(summary="ok"), "parsing_error": None},
     }
     monkeypatch.setattr("app.llm.get_llm", lambda provider, *a, **k: _Model(outcomes[provider]))
     providers = [
-        ProviderConfig(provider="OPENAI", model="gpt-5.5", api_key="sk-x"),
+        ProviderConfig(provider="OPENROUTER", model="nvidia/nemotron-3.5-lightning:free", api_key="sk-or-x"),
         ProviderConfig(provider="GEMINI", model="gemini-3.1-flash-lite", api_key="AIza"),
     ]
     result, usage = await LangChainRunner().structured(agent="research", schema=ResearchResult, system="s", user="u", providers=providers)
@@ -164,7 +164,7 @@ async def test_runner_reports_all_failures(monkeypatch):
             schema=ResearchResult,
             system="s",
             user="u",
-            providers=[ProviderConfig(provider="ANTHROPIC", model="claude-haiku-5-5", api_key="k")],
+            providers=[ProviderConfig(provider="GEMINI", model="gemini-3.1-flash-lite", api_key="k")],
         )
     assert "took too long" in exc.value.message
 
@@ -285,3 +285,13 @@ def test_opencode_uses_zen_gateway_and_explains_free_limit():
     assert str(llm.openai_api_base) == OPENCODE_BASE_URL
     assert "free quota" in explain_error("OPENCODE", Exception("FreeUsageLimitError: subscribe to OpenCode Go"))
     assert "billing details" in explain_error("OPENCODE", Exception("Error code: 403 - This API key can't call models"))
+
+
+def test_openrouter_uses_its_gateway_and_explains_errors():
+    from app.llm import OPENROUTER_BASE_URL, explain_error, get_llm
+
+    llm = get_llm("OPENROUTER", "nvidia/nemotron-3.5-lightning:free", 0.3, "sk-or-test")
+    assert str(llm.openai_api_base) == OPENROUTER_BASE_URL
+    assert llm.model_name == "nvidia/nemotron-3.5-lightning:free"
+    assert "no tool support" in explain_error("OPENROUTER", Exception("No endpoints found that support tool use"))
+    assert "openrouter.ai" in explain_error("OPENROUTER", Exception("Insufficient credits. Add more using https://openrouter.ai"))

@@ -16,8 +16,8 @@ follow-up. Two rules shape everything:
 1. **LeadFlow never sends anything.** It writes drafts. You copy them (or open them in Gmail /
    your mail app / the social profile), send them yourself, then click **Mark as sent** so
    LeadFlow can log it and schedule the next step. Replies are pasted in by you.
-2. **Everything is free and self-hosted except AI.** AI calls use your own OpenAI / Gemini /
-   Claude keys. Everything else — database, queue, audits, embeddings, notifications — runs on
+2. **Everything is free and self-hosted except AI.** AI calls use your own OpenRouter / Gemini /
+   OpenCode Zen keys. Everything else — database, queue, audits, embeddings, notifications — runs on
    your machine or VPS at no cost.
 
 ### The five running pieces
@@ -316,16 +316,18 @@ START ─┬─ research ──────────────────�
 ### 6.3 Models, fallback and errors
 
 `apps/agents/app/llm.py`:
-- `get_llm(provider, model, temperature, api_key)` builds a LangChain chat model for OpenAI
-  (`langchain-openai`), Gemini (`langchain-google-genai`), Claude (`langchain-anthropic`) or
-  OpenCode Zen (`ChatOpenAI` pointed at `https://opencode.ai/inference/openai/v1`; bare model ids like
+- `get_llm(provider, model, temperature, api_key)` builds a LangChain chat model for **OpenRouter**
+  (`ChatOpenAI` pointed at `https://openrouter.ai/api/v1`; model ids like
+  `nvidia/nemotron-3.5-lightning:free`, structured output via tool calling — the web app tests a key with
+  `/key` and lists only models whose `supported_parameters` include `tools`), Gemini
+  (`langchain-google-genai`) or OpenCode Zen (`ChatOpenAI` pointed at `https://opencode.ai/inference/openai/v1`; bare model ids like
   `big-pickle`, structured output via tool calling). The web app tests an OpenCode key by listing
   `/models` with it (401 on a bad key).
 - Every agent asks for **structured output** (a Pydantic model in `schemas.py`), so results are
   always well-formed JSON — never free text that needs parsing.
 - `LangChainRunner.structured()` tries providers **in order**. If one fails (bad key, no credit,
   rate limit, timeout, wrong model name, malformed answer) it records the failed attempt and
-  tries the next. Errors are translated into plain English, e.g. *"Your OpenAI key is invalid.
+  tries the next. Errors are translated into plain English, e.g. *"Your OpenRouter key is invalid.
   Check Settings → AI providers."*
 - Each successful or failed call returns a usage entry (tokens, estimated cost from
   `pricing.py`), which the web app saves to `AiUsageLog`.

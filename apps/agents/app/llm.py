@@ -21,7 +21,10 @@ log = logging.getLogger(__name__)
 T = TypeVar("T", bound=BaseModel)
 
 OPENCODE_BASE_URL = "https://opencode.ai/inference/openai/v1"
-PROVIDER_LABEL = {"OPENAI": "OpenAI", "GEMINI": "Gemini", "ANTHROPIC": "Claude", "OPENCODE": "OpenCode"}
+OPENROUTER_BASE_URL = "https://openrouter.ai/api/v1"
+PROVIDER_LABEL = {"GEMINI": "Gemini", "OPENCODE": "OpenCode", "OPENROUTER": "OpenRouter"}
+# OpenAI-compatible gateways: structured output goes through tool calling.
+OPENAI_COMPATIBLE = ("OPENCODE", "OPENROUTER")
 
 
 class AgentError(Exception):
@@ -36,28 +39,24 @@ class AgentError(Exception):
 def get_llm(provider: str, model: str, temperature: float, api_key: str, timeout: float | None = None) -> BaseChatModel:
     """Builds a LangChain chat model for one of the supported providers."""
     timeout = timeout or get_settings().llm_timeout_s
-    if provider == "OPENAI":
-        from langchain_openai import ChatOpenAI
-
-        # Newer OpenAI reasoning models only accept the default temperature, so it's left unset.
-        return ChatOpenAI(model=model, api_key=api_key, timeout=timeout, max_retries=1)
     if provider == "GEMINI":
         from langchain_google_genai import ChatGoogleGenerativeAI
 
         return ChatGoogleGenerativeAI(
             model=model, google_api_key=api_key, temperature=temperature, timeout=timeout, max_retries=1
         )
-    if provider == "ANTHROPIC":
-        from langchain_anthropic import ChatAnthropic
-
-        return ChatAnthropic(
-            model=model, api_key=api_key, temperature=temperature, max_tokens=4096, timeout=timeout, max_retries=1
-        )
     if provider == "OPENCODE":
         from langchain_openai import ChatOpenAI
 
         # OpenCode Zen is OpenAI-compatible and proxies the same reasoning models, so temperature is left unset too.
         return ChatOpenAI(model=model, api_key=api_key, base_url=OPENCODE_BASE_URL, timeout=timeout, max_retries=1)
+    if provider == "OPENROUTER":
+        from langchain_openai import ChatOpenAI
+
+        # OpenRouter routes "<vendor>/<model>" ids (":free" ones cost nothing) through one OpenAI-compatible API.
+        return ChatOpenAI(
+            model=model, api_key=api_key, base_url=OPENROUTER_BASE_URL, temperature=temperature, timeout=timeout, max_retries=1
+        )
     raise AgentError(f"Unknown provider {provider}", 400)
 
 
@@ -76,6 +75,10 @@ def explain_error(provider: str, exc: BaseException) -> str:
         return f"{name}'s free quota is used up for now. Pick a paid OpenCode model, or try again later."
     if "gousagelimit" in text:
         return f"Your {name} Go plan's usage limit is reached. Check your plan at opencode.ai."
+    if "no endpoints found that support tool use" in text or ("support" in text and "tool" in text and status == 404):
+        return f"That {name} model can't do structured output (no tool support). Pick a model with tool support in Settings → AI providers."
+    if "insufficient credits" in text or ("openrouter" in text and status == 402):
+        return f"Your {name} account is out of credit. Add credits at openrouter.ai, or pick a model ending in :free."
     if "free tier is not available" in text:
         return f"Google doesn't offer the free {name} tier for this key's project. Enable billing at aistudio.google.com/billing or use another key."
     if "insufficient_quota" in text or "credit balance" in text or "billing" in text or status == 402:
@@ -143,7 +146,7 @@ class LangChainRunner:
             tin = tout = 0
             try:
                 llm = get_llm(cfg.provider, cfg.model, temperature, cfg.api_key.get_secret_value())
-                method = "function_calling" if cfg.provider in ("OPENAI", "OPENCODE") else None
+                method = "function_calling" if cfg.provider in OPENAI_COMPATIBLE else None
                 kwargs = {"include_raw": True}
                 if method:
                     kwargs["method"] = method

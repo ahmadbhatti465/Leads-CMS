@@ -16,10 +16,10 @@ export const DEFAULT_STAGES = [
  * Settings → AI Providers, and "Test connection" lists the models their key can use.
  */
 export const DEFAULT_MODELS = {
-  OPENAI: "gpt-5.5",
   GEMINI: "gemini-3.1-flash-lite",
-  ANTHROPIC: "claude-sonnet-5-5",
   OPENCODE: "big-pickle",
+  // OpenRouter ids are "<vendor>/<model>"; ":free" models cost nothing.
+  OPENROUTER: "nvidia/nemotron-3.5-lightning:free",
 } as const;
 
 export const AGENT_NAMES = [

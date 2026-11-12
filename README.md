@@ -8,8 +8,8 @@ miss a follow-up.
 
 1. **LeadFlow never sends email (or anything else).** It writes the message; you send it from your own
    inbox (Copy · Open in Gmail · Open in mail app), then click **Mark as sent**. Replies are pasted in.
-2. **Everything is free and self-hosted** — except the AI calls, which use *your own* OpenAI / Gemini /
-   Claude API keys. No paid SaaS, no subscriptions.
+2. **Everything is free and self-hosted** — except the AI calls, which use *your own* OpenRouter / Gemini /
+   OpenCode Zen API keys (OpenRouter has free `:free` models). No paid SaaS, no subscriptions.
 
 ---
 
@@ -157,7 +157,7 @@ Update later with `git pull && docker compose -f docker-compose.yml -f docker-co
 
 1. **Settings → Profile** — your name, business name, services (every AI prompt is built from these, so list what you actually sell), past results, booking link (Cal.com / Calendly free link).
    The AI uses this to personalize everything.
-2. **Settings → AI providers** — paste at least one key (OpenAI, Gemini, Claude or OpenCode Zen) and click **Test
+2. **Settings → AI providers** — paste at least one key (OpenRouter, Gemini or OpenCode Zen) and click **Test
    connection**; it lists the model names your key can use. Optionally route agents to different models
    (e.g. a cheap model for the reply classifier) and set a monthly budget.
 3. **Leads → Import** — upload your CSV/XLSX.
@@ -254,7 +254,8 @@ Prompts live in `apps/agents/prompts/*.md` — edit them freely; restart `npm ru
 | Telegram "chat not found" | Open your bot in Telegram and press **Start** first, then re-check the chat ID |
 | Nothing appears on Today | The worker must be running (`npm run worker`); steps only become due within your working hours |
 | OpenCode: "key can't call models yet" | The key is valid but the OpenCode account has no billing set up — add billing details/credits at opencode.ai (even `-free` models need this for API use) |
-| Gemini: "free tier is not available for this project" | Google doesn't offer the free tier to that account/project — enable billing at aistudio.google.com/billing, or use an Anthropic/OpenAI key |
+| OpenRouter: "model can't do structured output (no tool support)" | Pick a model with tool support — **Test connection** lists only those. Free models end in `:free` and have rate limits |
+| Gemini: "free tier is not available for this project" | Google doesn't offer the free tier to that account/project — enable billing at aistudio.google.com/billing, or use an OpenRouter key |
 | n8n workflow can't reach LeadFlow (401 / connection refused) | Check `LEADFLOW_TOKEN` and `LEADFLOW_API` in `.env`, then `docker compose up -d n8n` to reload them |
 | OpenStreetMap workflow fails with 502/504 | The free Overpass server is busy — wait or switch `OVERPASS_URL` in the Search settings node |
 | Port 3000 / 5432 already in use | Change `POSTGRES_PORT` in `.env`, or stop the other program |

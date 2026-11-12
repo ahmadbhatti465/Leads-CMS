@@ -114,4 +114,4 @@ def client(runner):
 
 
 LEAD = {"id": "lead_1", "name": "Ayesha Khan", "first_name": "Ayesha", "company": "SmileCraft Dental", "website": "https://smilecraft.example"}
-PROVIDERS = [{"provider": "ANTHROPIC", "model": "claude-sonnet-5-5", "api_key": "sk-ant-test"}]
+PROVIDERS = [{"provider": "OPENROUTER", "model": "nvidia/nemotron-3.5-lightning:free", "api_key": "sk-or-test"}]

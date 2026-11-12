@@ -6,7 +6,7 @@ import { assertWithinBudget } from "./usage";
 
 export type ProviderPayload = { provider: AiProvider; model: string; api_key: string };
 
-const ORDER: AiProvider[] = ["ANTHROPIC", "OPENAI", "GEMINI", "OPENCODE"];
+const ORDER: AiProvider[] = ["OPENROUTER", "GEMINI", "OPENCODE"];
 
 /**
  * Ordered provider list for one agent: the per-agent override (or default) first, then every
