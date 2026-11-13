@@ -318,7 +318,8 @@ START ─┬─ research ──────────────────�
 `apps/agents/app/llm.py`:
 - `get_llm(provider, model, temperature, api_key)` builds a LangChain chat model for **OpenRouter**
   (`ChatOpenAI` pointed at `https://openrouter.ai/api/v1`; model ids like
-  `nvidia/nemotron-3.5-lightning:free`, structured output via tool calling — the web app tests a key with
+  `particle-ai/particle-1:free` (default: 11–20 s for an email sequence and reads images; `nvidia/nemotron-3.5-super-vl:free`
+  is a good alternative), structured output via tool calling — the web app tests a key with
   `/key` and lists only models whose `supported_parameters` include `tools`), Gemini
   (`langchain-google-genai`) or OpenCode Zen (`ChatOpenAI` pointed at `https://opencode.ai/inference/openai/v1`; bare model ids like
   `big-pickle`, structured output via tool calling). The web app tests an OpenCode key by listing

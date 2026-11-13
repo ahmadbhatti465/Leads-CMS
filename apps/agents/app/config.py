@@ -21,7 +21,8 @@ class Settings(BaseSettings):
     lighthouse_cmd: str = Field(default="", alias="LIGHTHOUSE_CMD")
     chrome_path: str = Field(default="", alias="CHROME_PATH")
     lighthouse_timeout_s: int = Field(default=120, alias="LIGHTHOUSE_TIMEOUT_S")
-    llm_timeout_s: int = Field(default=90, alias="LLM_TIMEOUT_S")
+    # Free OpenRouter models are slow and uneven: an email + follow-ups can take 100-250 s.
+    llm_timeout_s: int = Field(default=300, alias="LLM_TIMEOUT_S")
     # Allows auditing localhost/private IPs (off by default to prevent SSRF).
     allow_private_urls: bool = Field(default=False, alias="ALLOW_PRIVATE_URLS")
     host: str = Field(default="127.0.0.1", alias="AGENTS_HOST")

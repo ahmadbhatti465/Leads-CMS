@@ -8,7 +8,8 @@ import type { Prisma, ScriptKind } from "@leadflow/db";
  * Must be called inside a transaction.
  */
 export async function nextScriptVersion(tx: Prisma.TransactionClient, leadId: string, kind: ScriptKind, sequence: number | null) {
-  await tx.$queryRaw`SELECT pg_advisory_xact_lock(hashtext(${`script-version:${leadId}`}))`;
+  // $executeRaw: the lock function returns void, which $queryRaw can't deserialize (it throws P2010).
+  await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${`script-version:${leadId}`}))`;
   const latest = await tx.script.findFirst({
     where: { leadId, kind, sequence },
     orderBy: { version: "desc" },

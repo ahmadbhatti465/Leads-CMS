@@ -86,7 +86,7 @@ export const AUTOMATIONS = [
     }),
     defaults: { city: "Lahore, Pakistan", category: "restaurant", radiusKm: 15, limit: 50, onlyWithWebsite: true },
     fields: [
-      { key: "city", label: "City", type: "text", placeholder: "Lahore, Pakistan" },
+      { key: "city", label: "City", type: "text", placeholder: "e.g. Lahore, Pakistan" },
       { key: "category", label: "Kind of business", type: "select", options: OSM_CATEGORIES },
       { key: "radiusKm", label: "Radius (km)", type: "number", min: 1, max: 50 },
       { key: "limit", label: "Max leads", type: "number", min: 1, max: 200 },
@@ -107,7 +107,7 @@ export const AUTOMATIONS = [
     defaults: { services: [], locationRegex: "", limit: 100 },
     fields: [
       { key: "services", label: "Roles for these services", type: "multi", options: FINDER_SERVICES, hint: "None ticked = all" },
-      { key: "locationRegex", label: "Location", type: "text", placeholder: "remote|uk|dubai", hint: "Matched against the post's first line; empty = anywhere" },
+      { key: "locationRegex", label: "Location", type: "text", placeholder: "e.g. remote|uk|dubai", hint: "Matched against the post's first line; empty = anywhere" },
       { key: "limit", label: "Max leads", type: "number", min: 1, max: 300 },
     ],
   },
@@ -128,7 +128,7 @@ export const AUTOMATIONS = [
     fields: [
       { key: "days", label: "Look back (days)", type: "number", min: 1, max: 60 },
       { key: "minPoints", label: "Min upvotes", type: "number", min: 0, max: 1000 },
-      { key: "keywordRegex", label: "Title keywords", type: "text", placeholder: "saas|app|ai", hint: "Empty = all launches" },
+      { key: "keywordRegex", label: "Title keywords", type: "text", placeholder: "e.g. saas|app|ai", hint: "Empty = all launches" },
       { key: "skipPersonal", label: "Skip personal / hobby projects", type: "switch" },
       { key: "limit", label: "Max leads", type: "number", min: 1, max: 200 },
     ],
@@ -152,7 +152,7 @@ export const AUTOMATIONS = [
       { key: "maxAgeMonths", label: "Batches from the last (months)", type: "number", min: 1, max: 60 },
       { key: "maxTeam", label: "Max team size", type: "number", min: 0, max: 10000, hint: "0 = no limit" },
       { key: "industries", label: "Industries", type: "multi", options: YC_INDUSTRIES, hint: "None ticked = all" },
-      { key: "regionRegex", label: "Region", type: "text", placeholder: "europe|united kingdom|remote", hint: "Empty = anywhere" },
+      { key: "regionRegex", label: "Region", type: "text", placeholder: "e.g. europe|united kingdom|remote", hint: "Empty = anywhere" },
       { key: "hiringOnly", label: "Only startups that are hiring", type: "switch" },
       { key: "limit", label: "Max leads", type: "number", min: 1, max: 300 },
     ],

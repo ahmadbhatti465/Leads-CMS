@@ -61,7 +61,7 @@ export async function setupOwner(_prev: FormState, formData: FormData): Promise<
 
   // A lock + re-check inside the transaction, so two simultaneous setups can't both create an owner.
   const created = await prisma.$transaction(async (tx) => {
-    await tx.$queryRaw`SELECT pg_advisory_xact_lock(724501)`;
+    await tx.$executeRaw`SELECT pg_advisory_xact_lock(724501)`; // returns void: $queryRaw can't read it
     if ((await tx.user.count()) > 0) return false;
     await tx.user.create({
       data: {

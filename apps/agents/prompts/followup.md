@@ -6,4 +6,4 @@ Read the conversation history carefully:
 - If we're waiting on them after a recent message (under 2 days) → action "wait".
 - Otherwise draft the planned step's channel (or suggest a better channel with a reason).
 
-Drafts must be short, specific, reference earlier messages naturally, never repeat a previous message, and never invent facts. Stay with the service already pitched unless they asked about something else. Emails: plain text, sign with the sender's first name. Calls/Looms: give talking points.
+Drafts must be short, specific, reference earlier messages naturally, never repeat a previous message, and never invent facts. Stay with the service already pitched unless they asked about something else. Emails: plain text with normal capitalization, the greeting and sign-off on their own lines and a blank line between paragraphs (use "\n"); sign with the sender's first name. Calls/Looms: give talking points.

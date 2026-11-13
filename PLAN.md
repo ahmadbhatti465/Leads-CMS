@@ -359,6 +359,11 @@ Next ideas: deal-size estimate per need (needs a price list); PDF export of the 
 - [x] AI keys (2026-11-13): OpenRouter replaces OpenAI and Anthropic (migration
       `20261113000000_openrouter_provider`). The OpenRouter key is saved, verified and the default provider
       (`nvidia/nemotron-3.5-lightning:free`, $0, text-only — screenshot social audits need a vision model).
+- [x] AI speed (2026-11-13): 12 free OpenRouter models benchmarked on the real email-sequence writer. The
+      default moved to `particle-ai/particle-1:free` (11–20 s, proper formatting, reads images); the old
+      `nemotron-3.5-lightning:free` took 100–250 s and ignored formatting. `LLM_TIMEOUT_S` default 300 s (web
+      waits up to 660 s for a slow model plus its fallback). Email/follow-up/reply prompts now ask for normal
+      capitalization and line breaks.
       A real reply classification ran through it. The OpenCode key still can't call models (needs billing).
 - [ ] n8n: create the owner account at http://localhost:5678; add an IMAP credential to activate workflow 03;
       set the webhook in Settings → Integrations (`http://localhost:5678/webhook/leadflow`) and activate

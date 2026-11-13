@@ -15,7 +15,7 @@ import { mapLimit, shouldDeepAudit, TRIAGE_BATCH, TRIAGE_CONCURRENCY } from "@/l
 
 const silent = () => {};
 
-// Longer than any real run (the agents stream times out after 7 min), so only orphans match.
+// Longer than any real run (the agents stream times out after 11 min), so only orphans match.
 const STALE_AUDIT_MS = 15 * 60_000;
 
 /**

@@ -19,7 +19,8 @@ export const DEFAULT_MODELS = {
   GEMINI: "gemini-3.1-flash-lite",
   OPENCODE: "big-pickle",
   // OpenRouter ids are "<vendor>/<model>"; ":free" models cost nothing.
-  OPENROUTER: "nvidia/nemotron-3.5-lightning:free",
+  // Fastest free model with tool calling + images in a Nov 2026 test (11-20 s for an email sequence).
+  OPENROUTER: "particle-ai/particle-1:free",
 } as const;
 
 export const AGENT_NAMES = [

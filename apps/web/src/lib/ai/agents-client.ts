@@ -68,7 +68,8 @@ async function errorFrom(res: Response): Promise<AgentsError> {
 }
 
 /** Calls an agent and waits for the full result. */
-export async function callAgent<T = Record<string, unknown>>(task: AgentTask, body: unknown, timeoutMs = 300_000) {
+// Room for two providers at the AI service's 300 s per-call limit (a slow one, then its fallback).
+export async function callAgent<T = Record<string, unknown>>(task: AgentTask, body: unknown, timeoutMs = 660_000) {
   const res = await post(`/${task}`, body, timeoutMs);
   if (!res.ok) throw await errorFrom(res);
   return (await res.json()) as AgentResponse<T>;
@@ -80,7 +81,7 @@ export type AgentEvent =
   | { event: "error"; data: { error: string; usage: UsageEntry[] } };
 
 /** Calls an agent with streaming and yields parsed SSE events (progress → result | error). */
-export async function* streamAgent(task: AgentTask, body: unknown, timeoutMs = 420_000): AsyncGenerator<AgentEvent> {
+export async function* streamAgent(task: AgentTask, body: unknown, timeoutMs = 660_000): AsyncGenerator<AgentEvent> {
   const res = await post(`/${task}?stream=1`, body, timeoutMs);
   if (!res.ok || !res.body) throw await errorFrom(res);
 

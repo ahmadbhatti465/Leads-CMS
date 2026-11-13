@@ -48,7 +48,7 @@ export function AutomationCard({ view }: { view: AutomationView }) {
 
   return (
     <Card>
-      <form onSubmit={run} className="flex h-full flex-col">
+      <form onSubmit={run} className="flex h-full flex-col gap-5">
         <CardHeader>
           <CardTitle className="flex flex-wrap items-center gap-2">
             {view.title}

@@ -5,7 +5,7 @@ import { isSameOrigin } from "@/lib/http";
 import { getUserId } from "@/lib/session";
 
 export const dynamic = "force-dynamic";
-export const maxDuration = 600;
+export const maxDuration = 900;
 
 const TASKS = ["research", "audit", "social", "scripts"] as const;
 

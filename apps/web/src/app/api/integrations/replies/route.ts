@@ -11,7 +11,7 @@ import { rescoreLeads } from "@/lib/rescore";
 import { haltLeadSequences } from "@/lib/sequences/engine";
 
 export const dynamic = "force-dynamic";
-export const maxDuration = 180;
+export const maxDuration = 700;
 
 const schema = z
   .object({

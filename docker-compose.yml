@@ -85,6 +85,9 @@ services:
     networks: [core, agents, automation]
     ports:
       - "127.0.0.1:3000:3000"
+    # Same folder as the worker: "Back up now" writes here and Settings → Backup lists it.
+    volumes:
+      - ./backups:/backups
     depends_on:
       postgres: { condition: service_healthy }
       redis: { condition: service_healthy }
@@ -121,6 +124,7 @@ services:
       DATABASE_URL: postgresql://leadflow_agents:${AGENTS_DB_PASSWORD:?set AGENTS_DB_PASSWORD}@postgres:5432/${POSTGRES_DB:-leadflow}
       AGENTS_INTERNAL_SECRET: ${AGENTS_INTERNAL_SECRET}
       PRICES_OVERRIDE: ${PRICES_OVERRIDE:-}
+      LLM_TIMEOUT_S: ${LLM_TIMEOUT_S:-300}
       EMBEDDING_MODEL: ${EMBEDDING_MODEL:-BAAI/bge-small-en-v1.5}
     volumes:
       # New name + path for the non-root image: the old root-owned "fastembed-cache" volume isn't writable.

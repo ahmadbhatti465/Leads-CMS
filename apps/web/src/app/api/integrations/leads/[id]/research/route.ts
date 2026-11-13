@@ -6,7 +6,7 @@ import { runLeadTask } from "@/lib/ai/run";
 import { integrationRouteWithId } from "@/lib/integration-api";
 
 export const dynamic = "force-dynamic";
-export const maxDuration = 300;
+export const maxDuration = 700;
 
 /** POST /api/integrations/leads/{id}/research — AI website research (uses your AI key; cached 30 days). */
 export const POST = integrationRouteWithId(z.object({ force: z.boolean().default(false) }).default({ force: false }), async ({ userId, id, body }) => {

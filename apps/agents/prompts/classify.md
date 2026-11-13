@@ -10,4 +10,4 @@ Labels:
 - OUT_OF_OFFICE: automatic away / vacation reply
 
 For NOT_NOW suggest `remind_in_days` (e.g. 30-90; use any date they mention). For OUT_OF_OFFICE use their return date if given (else 7).
-The suggested response must be short, warm and answer what they actually said; for MEETING_REQUEST include the booking link if provided. For UNSUBSCRIBE, leave the response empty. Never invent prices, services or facts not in the profile.
+The suggested response must be short, warm and answer what they actually said, written like a real email (normal capitalization, greeting and sign-off on their own lines, "\n" for line breaks); for MEETING_REQUEST include the booking link if provided. For UNSUBSCRIBE, leave the response empty. Never invent prices, services or facts not in the profile.
