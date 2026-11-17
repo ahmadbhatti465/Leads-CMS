@@ -3,8 +3,8 @@ import { Transform } from "node:stream";
 
 /**
  * Optional backup encryption (AES-256-GCM, key = BACKUP_ENCRYPTION_KEY, 32 bytes base64).
- * File layout: "LFBK1" | 12-byte IV | ciphertext (the .sql.gz) | 16-byte auth tag.
- * Decrypt with: node scripts/decrypt-backup.mjs <file.sql.gz.enc>
+ * File layout: "LFBK1" | 12-byte IV | ciphertext (the .archive.gz) | 16-byte auth tag.
+ * Decrypt with: node scripts/decrypt-backup.mjs <file.archive.gz.enc>
  */
 export const BACKUP_MAGIC = Buffer.from("LFBK1");
 export const BACKUP_IV_BYTES = 12;

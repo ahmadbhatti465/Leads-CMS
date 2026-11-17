@@ -109,7 +109,7 @@ export function LeadForm({
       <Card>
         <CardHeader>
           <CardTitle>Pipeline & notes</CardTitle>
-          <CardDescription>“Problem found” is used by the AI to write specific outreach.</CardDescription>
+          <CardDescription>“Problem found” is your note on what this client needs.</CardDescription>
         </CardHeader>
         <CardContent className="grid gap-5 sm:grid-cols-2">
           <FormField id="stageId" label="Stage">

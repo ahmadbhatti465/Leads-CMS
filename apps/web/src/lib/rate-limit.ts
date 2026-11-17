@@ -39,7 +39,7 @@ export class FailureLimiter {
 
 /**
  * Client IP behind a reverse proxy. Each proxy appends the address it received the request from to
- * X-Forwarded-For, so only the last TRUSTED_PROXY_HOPS entries (default 1: Caddy) are trustworthy;
+ * X-Forwarded-For, so only the last TRUSTED_PROXY_HOPS entries (default 1) are trustworthy;
  * anything further left was sent by the client and can be forged.
  */
 export function clientIp(headers: Headers | undefined, hops = trustedHops()): string {

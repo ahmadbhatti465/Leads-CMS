@@ -10,24 +10,19 @@
   },
   "scripts": {
     "generate": "prisma generate",
-    "migrate": "prisma migrate dev",
-    "deploy": "prisma migrate deploy",
+    "push": "prisma db push && tsx prisma/normalize.ts",
     "seed": "tsx prisma/seed.ts",
-    "agents-role": "tsx prisma/agents-role.ts",
     "studio": "prisma studio",
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {
-    "@prisma/adapter-pg": "^7.10.1",
-    "@prisma/client": "^7.10.1",
+    "@prisma/client": "6.19.3",
     "bcryptjs": "^3.0.3",
-    "dotenv": "^18.0.9",
-    "pg": "^8.23.1"
+    "dotenv": "^18.0.9"
   },
   "devDependencies": {
     "@types/node": "^22.20.5",
-    "@types/pg": "^8.23.1",
-    "prisma": "^7.10.1",
+    "prisma": "6.19.3",
     "tsx": "^4.23.15",
     "typescript": "^5.9.3"
   }

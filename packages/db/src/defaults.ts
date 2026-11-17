@@ -10,25 +10,3 @@ export const DEFAULT_STAGES = [
   { key: "won", name: "Won", color: "#22c55e", isWon: true },
   { key: "lost", name: "Lost", color: "#ef4444", isLost: true },
 ] as const;
-
-/**
- * Editable defaults — model names change often, so the user can override them in
- * Settings → AI Providers, and "Test connection" lists the models their key can use.
- */
-export const DEFAULT_MODELS = {
-  GEMINI: "gemini-3.1-flash-lite",
-  OPENCODE: "big-pickle",
-  // OpenRouter ids are "<vendor>/<model>"; ":free" models cost nothing.
-  // Fastest free model with tool calling + images in a Nov 2026 test (11-20 s for an email sequence).
-  OPENROUTER: "particle-ai/particle-1:free",
-} as const;
-
-export const AGENT_NAMES = [
-  "research",
-  "audit",
-  "social",
-  "script_writer",
-  "followup",
-  "reply_classifier",
-] as const;
-export type AgentName = (typeof AGENT_NAMES)[number];

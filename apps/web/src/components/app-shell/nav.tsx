@@ -2,20 +2,14 @@
 
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { BarChart3, CalendarCheck, Columns3, FileText, ListOrdered, Settings, Sparkles, Users, Workflow, type LucideIcon } from "lucide-react";
+import { Columns3, Settings, Users, type LucideIcon } from "lucide-react";
 import { cn } from "@/lib/utils";
 
 export type NavItem = { href: string; label: string; icon: LucideIcon };
 
 export const NAV_ITEMS: NavItem[] = [
-  { href: "/", label: "Today", icon: CalendarCheck },
   { href: "/leads", label: "Leads", icon: Users },
   { href: "/pipeline", label: "Pipeline", icon: Columns3 },
-  { href: "/sequences", label: "Sequences", icon: ListOrdered },
-  { href: "/templates", label: "Templates", icon: FileText },
-  { href: "/automations", label: "Automations", icon: Workflow },
-  { href: "/analytics", label: "Analytics", icon: BarChart3 },
-  { href: "/ai-usage", label: "AI usage", icon: Sparkles },
   { href: "/settings", label: "Settings", icon: Settings },
 ];
 

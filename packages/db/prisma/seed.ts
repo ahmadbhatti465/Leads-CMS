@@ -1,5 +1,5 @@
 /**
- * Seeds an owner account, default pipeline stages, tags, templates and 20 sample leads.
+ * Seeds an owner account, default pipeline stages, tags and 20 sample leads.
  * Safe to re-run: existing data is left alone.
  *
  * All sample businesses are fictional and use the reserved `.example` TLD so nothing
@@ -11,12 +11,12 @@ import bcrypt from "bcryptjs";
 
 loadEnv({ path: path.resolve(import.meta.dirname, "../../../.env"), quiet: true });
 
-const { prisma, DEFAULT_STAGES, DEFAULT_MODELS } = await import("../src/index");
+const { prisma, DEFAULT_STAGES } = await import("../src/index");
 type SocialPlatform = import("../src/index").SocialPlatform;
 
-const email = (process.env.SEED_OWNER_EMAIL ?? "owner@leadflow.local").toLowerCase();
-const password = process.env.SEED_OWNER_PASSWORD ?? "change-me-please";
-const name = process.env.SEED_OWNER_NAME ?? "Owner";
+const email = (process.env.SEED_OWNER_EMAIL || "owner@leadflow.local").toLowerCase();
+const password = process.env.SEED_OWNER_PASSWORD || "change-me-please";
+const name = process.env.SEED_OWNER_NAME || "Owner";
 // The placeholder password is fine on a dev box, never on a server.
 if (process.env.NODE_ENV === "production" && (!process.env.SEED_OWNER_PASSWORD || password.startsWith("change-me") || password.length < 12)) {
   throw new Error("Set SEED_OWNER_PASSWORD (12+ characters, not the example value) before seeding in production.");
@@ -62,32 +62,6 @@ const LEADS: SampleLead[] = [
   { name: "Mehwish Ali", company: "Threads Boutique", email: "mehwish@threadsboutique.example", phone: "+923331234520", website: "https://threadsboutique.example", country: "PK", city: "Karachi", niche: "E-commerce", source: "Instagram", stage: "contacted", problem: "Shopify theme loads 38 scripts; collection pages thin content.", socials: { INSTAGRAM: "https://instagram.com/threadsboutique.example", FACEBOOK: "https://facebook.com/threadsboutique.example" }, tags: ["local-seo"] },
 ];
 
-const TEMPLATES = [
-  {
-    name: "Cold email — specific problem",
-    kind: "COLD_EMAIL" as const,
-    subject: "Quick note about {website}",
-    body: "Hi {first_name},\n\nI was looking at {website} and noticed {problem}. That usually costs local businesses like {company} a good chunk of Google traffic.\n\nI recorded a few quick fixes — happy to send them over, no strings attached. Or grab 15 minutes here: {booking_link}\n\nBest,\n{my_name}",
-  },
-  {
-    name: "Follow-up 1 — gentle bump",
-    kind: "FOLLOWUP_EMAIL" as const,
-    subject: "Re: Quick note about {website}",
-    body: "Hi {first_name},\n\nJust bumping this up — the {problem} issue is a quick win and I'd be glad to walk you through it.\n\n{my_name}",
-  },
-  {
-    name: "Breakup email",
-    kind: "FOLLOWUP_EMAIL" as const,
-    subject: "Should I close your file?",
-    body: "Hi {first_name},\n\nI haven't heard back, so I'll assume now isn't the right time. If improving {company}'s Google visibility becomes a priority, just reply and I'll pick it up from here.\n\nAll the best,\n{my_name}",
-  },
-  {
-    name: "Instagram DM — short",
-    kind: "DM_INSTAGRAM" as const,
-    subject: null,
-    body: "Hey {first_name}! Love what you're doing at {company}. Noticed {problem} on your site — mind if I send a 1-min video with a fix?",
-  },
-];
 
 async function main() {
   const passwordHash = await bcrypt.hash(password, 12);
@@ -100,13 +74,7 @@ async function main() {
   await prisma.settings.upsert({
     where: { userId: user.id },
     update: {},
-    create: {
-      userId: user.id,
-      myName: name,
-      services: "Technical SEO audits, local SEO, website speed optimization, Next.js/WordPress website builds",
-      defaultModels: DEFAULT_MODELS,
-      preferredNiches: ["Dental clinic", "Real estate", "Law firm", "Home services"],
-    },
+    create: { userId: user.id },
   });
 
   for (const [order, s] of DEFAULT_STAGES.entries()) {
@@ -128,10 +96,6 @@ async function main() {
     });
   }
   const tags = await prisma.tag.findMany({ where: { userId: user.id } });
-
-  if ((await prisma.template.count({ where: { userId: user.id } })) === 0) {
-    await prisma.template.createMany({ data: TEMPLATES.map((t) => ({ ...t, userId: user.id })) });
-  }
 
   if ((await prisma.lead.count({ where: { userId: user.id } })) > 0) {
     console.log(`Seed: leads already exist for ${email}, skipping sample leads.`);

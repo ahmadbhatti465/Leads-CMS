@@ -38,7 +38,7 @@ export default async function DataPage() {
         <CardHeader>
           <CardTitle>Database backups</CardTitle>
           <CardDescription>
-            The worker runs a full Postgres backup (pg_dump, gzipped) every night at 03:00 and keeps the newest {keep}. Files are
+            “Back up now” runs a full MongoDB backup (mongodump, gzipped) and keeps the newest {keep}. Files are
             saved on this machine in <code className="rounded bg-muted px-1 font-mono text-xs">{backupDir()}</code> — copy that folder
             somewhere safe (another drive or cloud folder) from time to time. Restore instructions are in the README.{" "}
             {process.env.BACKUP_ENCRYPTION_KEY

@@ -11,7 +11,6 @@ import {
   Mail,
   MessageCircle,
   PhoneCall,
-  Sparkles,
   StickyNote,
   Trash2,
   Video,
@@ -29,7 +28,7 @@ import { safeHref } from "@/lib/safe-href";
 
 export type TimelineItem = {
   id: string;
-  type: "EMAIL" | "CALL" | "LOOM" | "DM" | "NOTE" | "STAGE_CHANGE" | "AI_ACTION" | "MEETING";
+  type: "EMAIL" | "CALL" | "LOOM" | "DM" | "NOTE" | "STAGE_CHANGE" | "MEETING";
   direction: "IN" | "OUT" | "NONE";
   platform: string | null;
   subject: string | null;
@@ -48,7 +47,6 @@ const TYPE_META: Record<TimelineItem["type"], { label: string; icon: LucideIcon;
   DM: { label: "DM", icon: MessageCircle, tone: "bg-pink-500/10 text-pink-600 dark:text-pink-400" },
   NOTE: { label: "Note", icon: StickyNote, tone: "bg-amber-500/10 text-amber-700 dark:text-amber-400" },
   STAGE_CHANGE: { label: "Stage", icon: ArrowRightLeft, tone: "bg-muted text-muted-foreground" },
-  AI_ACTION: { label: "AI", icon: Sparkles, tone: "bg-primary/10 text-primary" },
   MEETING: { label: "Meeting", icon: CalendarClock, tone: "bg-orange-500/10 text-orange-600 dark:text-orange-400" },
 };
 
@@ -77,8 +75,6 @@ function title(i: TimelineItem, tz: string) {
       return i.meta.startsAt ? `Meeting · ${formatDate(String(i.meta.startsAt), tz, true)}` : "Meeting";
     case "STAGE_CHANGE":
       return `Stage: ${i.outcome}`;
-    case "AI_ACTION":
-      return i.outcome ?? "AI action";
     default:
       return "Note";
   }

@@ -1,59 +1,32 @@
 # LeadFlow — Build Plan
 
-AI outreach CRM for a freelance SEO / web developer. Self-hosted, free/open-source everywhere
-except the AI model APIs (user's own OpenRouter / Gemini / OpenCode Zen keys).
+A simple, self-hosted client book: upload leads, keep each client's details, and log every conversation
+on the client's timeline. Since 2026-11-18 (Phases 14–16) there is no AI service, worker, notifications,
+tasks, templates, scoring or analytics; phases below that describe them are history.
 
 ## Hard rules
 
 1. **LeadFlow never sends email.** No Gmail API, SMTP, Resend, etc. It writes drafts; the user sends
    them from their own mailbox (copy / Gmail compose URL / `mailto:`) and clicks **Mark as sent**.
    Replies are pasted in by hand.
-2. **No paid services.** Only OSS libraries + self-hosted Postgres/Redis. Notifications go through
-   in-app, Web Push (self-generated VAPID) and a free Telegram bot.
+2. **No paid services.** Only OSS libraries + self-hosted MongoDB. No notifications (removed
+   2026-11-17, Phase 15).
 
 ---
 
 ## Architecture
 
 ```
-┌──────────────┐  HTTPS (Caddy on VPS)  ┌────────────────────────────┐
-│   Browser    │ ─────────────────────▶ │ apps/web  (Next.js 16)     │
-│  (PWA/Push)  │ ◀── SSE progress ───── │  App Router, Server Actions│
-└──────────────┘                        │  Auth.js (credentials)     │
-                                        │  /api/* route handlers     │
-                                        └──────┬──────────┬──────────┘
-                              Prisma (pg)      │          │ REST + SSE, X-Internal-Secret
-                                               ▼          ▼
-┌──────────────────────┐   ┌─────────────────────┐   ┌──────────────────────────────┐
-│ Postgres 17+pgvector │◀──│ apps/web worker     │   │ apps/agents (FastAPI)        │
-│  app data, vectors,  │   │ BullMQ consumers:   │──▶│  LangGraph graph + PG ckpt   │
-│  LangGraph ckpts     │   │  sequence tick,     │   │  get_llm() factory+fallback  │
-└──────────────────────┘   │  reminders, digest, │   │  fastembed (bge-small, 384d) │
-           ▲               │  push / telegram    │   │  audit: bs4 + Lighthouse CLI │
-           │               └─────────┬───────────┘   └──────────────────────────────┘
-           │                         ▼
-           │                   ┌──────────┐
-           └───────────────────│  Redis   │ (BullMQ queues, AI result cache)
-                               └──────────┘
+┌──────────────┐ http://localhost:3000  ┌────────────────────────────┐   Prisma   ┌──────────────────┐
+│   Browser    │ ─────────────────────▶ │ apps/web  (Next.js 16)     │ ─────────▶ │ MongoDB 8 (rs0)  │
+│  (PWA/Push)  │ ◀───────────────────── │  App Router, Server Actions│            │  app data, locks │
+└──────────────┘                        │  Auth.js, /api/* routes    │            └──────────────────┘
+                                        └────────────────────────────┘
 ```
 
-- **Monorepo** (npm workspaces): `apps/web`, `packages/db`. `apps/agents` is a separate Python
-  project (uv/pip) in the same repo.
-- **Web ↔ agents:** Next.js server code calls `AGENTS_URL` with header `X-Internal-Secret`. The agents
-  service is never exposed publicly. Decrypted API keys are passed per request from web → agents over
-  the internal network only (agents does not store keys).
-- **Worker:** same codebase as web (`apps/web/worker/*.ts`), started as a second container with
-  `npm run worker`. Repeatable BullMQ jobs: `sequence-tick` (every 5 min), `reminders` (every minute),
-  `daily-digest` (per user, cron in the user's timezone), `backup` (daily), `triage-tick` (every 2 min;
-  quick audits, with full `deep-audit` jobs on a separate `leadflow-audit` queue, concurrency 1).
-- **Secrets:** AI keys + Telegram token encrypted with AES-256-GCM (`ENCRYPTION_KEY`, 32 bytes,
-  base64). Browser only ever sees masked values (`sk-...abcd`).
-- **AI cost control:** Redis/DB cache keyed by (agent, lead, input hash); results persisted
-  (Audit, Script rows) and reused; "uses AI" badge on every button that calls an LLM; every call
-  logged to `AiUsageLog` with tokens + estimated cost; optional monthly budget warning.
-- **Automation (optional):** self-hosted **n8n** container (`docker compose up -d n8n`, port 5678)
-  calls LeadFlow's token-protected `/api/integrations/*` API; LeadFlow posts signed webhook events to
-  n8n. Ready-made workflows in `integrations/n8n/`. n8n never sends email either.
+- **Monorepo** (npm workspaces): `apps/web`, `packages/db`. One process: the Next.js app.
+- **No background jobs.** Everything happens in a request; backups run from Settings → Backup & export.
+- **Secrets:** none stored. Backups can be encrypted with `BACKUP_ENCRYPTION_KEY`.
 
 ### Tech choices
 
@@ -61,16 +34,12 @@ except the AI model APIs (user's own OpenRouter / Gemini / OpenCode Zen keys).
 |---|---|
 | Web | Next.js 16 (App Router, TS), Tailwind CSS 4, shadcn/ui, TanStack Table, RHF + Zod, dnd-kit, Recharts, next-themes |
 | Auth | Auth.js (next-auth v5) credentials provider, bcrypt hashes, JWT session cookie, built-in CSRF |
-| DB | PostgreSQL 17 + pgvector, Prisma 7 (`@prisma/adapter-pg`) |
-| Jobs | BullMQ + Redis 7 |
-| Agents | Python 3.12, FastAPI, LangGraph (+ `langgraph-checkpoint-postgres`), LangChain (`langchain-openai` for OpenRouter + OpenCode, `langchain-google-genai`), fastembed |
-| Audit | httpx, BeautifulSoup, trafilatura, Lighthouse CLI + Chromium (in agents image) |
-| PDF | `@react-pdf/renderer` (audit export) |
+| DB | MongoDB 8 as a single-node replica set, Prisma 6 MongoDB connector (PostgreSQL 17 + pgvector + Prisma 7 until 2026-11-17) |
+| Jobs | None since 2026-11-17 (worker removed; BullMQ + Redis before that) |
 | Import | papaparse (CSV), SheetJS `xlsx` community build (XLSX), libphonenumber-js |
-| Notify | `web-push` (VAPID), Telegram Bot HTTP API |
-| Tests | Vitest (web), pytest + fake LLMs (agents) |
+| Tests | Vitest (web) |
 | CI | GitHub Actions: lint, typecheck, test |
-| Deploy | Dockerfiles + docker-compose; Caddy for HTTPS on a VPS |
+| Run | Terminal only: `npm run start:all` (`scripts/mongo.mjs` + `next dev`); no Docker, no VPS setup (removed 2026-11-17) |
 
 ---
 
@@ -82,41 +51,20 @@ so team members can be added later.
 | Model | Key fields |
 |---|---|
 | User | email (unique), passwordHash, name, role |
-| Settings | userId (1:1), profile (myName, signature, services, offeredServices[], portfolioLinks, pastResults), bookingLink, youtubeApiKeyEnc/Last4, dailyEmailLimit, timezone (Asia/Karachi), workingHours, defaultCountry (PK), defaultProvider/model, agentOverrides (json), monthlyBudgetUsd, optOutFooterEnabled/Text, preferredNiches[], autoTriage, deepAuditMinScore, deepAuditAi, telegramChatId, telegramTokenEnc, digestTime, digestLastSentOn, quietHours, integrationTokenHash/Last4/UsedAt (n8n API token, SHA-256 only), webhookUrl, webhookSecretEnc, webhookEvents[] |
-| ApiKey | userId, provider (GEMINI/OPENCODE/OPENROUTER, unique per user), ciphertext, iv, tag, last4, lastTestedAt, lastTestOk |
+| Settings | userId (1:1), timezone (Asia/Karachi), defaultCountry (PK) |
 | PipelineStage | userId, name, key, order, color, isWon, isLost |
-| Lead | userId, name, firstName, company, email, phone, website, websiteDomain, country, city, niche, source, notes, problemFound, needs[] (service keys), triageRequestedAt, intentSignals[], sourceNeeds[], score, scoreReason, dealValue, stageId, nextFollowUpAt, lastContactedAt, customValues (json), deletedAt (soft delete) — indexes on (userId, stageId), email, phone, websiteDomain, nextFollowUpAt, score |
+| Lead | userId, name, firstName, company, email, phone, website, websiteDomain, country, city, niche, source, notes, problemFound, dealValue, stageId, nextFollowUpAt, lastContactedAt, customValues (json), deletedAt (soft delete) — indexes on (userId, stageId), email, phone, websiteDomain, nextFollowUpAt |
 | LeadSocial | leadId, platform (INSTAGRAM/FACEBOOK/LINKEDIN/X/TIKTOK/YOUTUBE/OTHER), url, resolves (bool?), checkedAt |
 | CustomField | userId, key, label, type (TEXT/NUMBER/DATE/URL/SELECT), options |
 | Tag / LeadTag | userId, name, color / leadId+tagId (PK) |
-| Interaction | leadId, type (EMAIL/CALL/LOOM/DM/NOTE/STAGE_CHANGE/AI_ACTION/MEETING), direction (IN/OUT/NONE), channel/platform, subject, body, outcome, url, scriptId, templateId, sequenceStepId, classification, occurredAt, `embedding vector(384)` |
-| Script | leadId, kind (LOOM/CALL/COLD_EMAIL/FOLLOWUP_EMAIL/DM_INSTAGRAM/DM_LINKEDIN/DM_FACEBOOK), version, tone, language, title, content (json: subjects[], body, sections), provider, model, usedAt |
-| Template | userId, name, kind, channel, subject, body (with `{vars}`), isActive |
-| Sequence / SequenceStep | name, isActive / order, dayOffset, channel, mode (TEMPLATE/AI), templateId, variantB templateId (A/B) |
-| SequenceEnrollment | leadId, sequenceId, status (ACTIVE/PAUSED/COMPLETED/STOPPED), currentStep, nextRunAt, pausedReason |
-| Task | userId, leadId, enrollmentId, stepId, type (EMAIL/CALL/LOOM/DM/FOLLOWUP/REMINDER/MEETING), title, dueAt, status (OPEN/DONE/SKIPPED/SNOOZED), draft (json), variant |
-| SocialAudit | leadId, platform, url, source (youtube_api/youtube_rss/assisted/manual), metrics (json), issues (json), score (health 0–100), summary, hook |
-| Audit | leadId, url, status, raw (json, incl. signals + hiring), lighthouseMobile/Desktop (json), problems (json ranked), hook, summary, severity score, depth (quick/full), needs (json), fit (json) |
-| Notification / NotificationPreference | userId, type, title, body, link, readAt / type, inApp, push, telegram |
-| PushSubscription | userId, endpoint, p256dh, auth |
+| Interaction | leadId, type (EMAIL/CALL/LOOM/DM/NOTE/STAGE_CHANGE/MEETING), direction (IN/OUT/NONE), channel/platform, subject, body, outcome, url, classification, occurredAt |
 | DoNotContact | userId, value (email/domain/phone), kind, reason |
 | ImportJob / ImportMappingPreset | file name, status, counts, errors (json) / name, mapping (json) |
-| AiUsageLog | userId, agent, provider, model, inputTokens, outputTokens, costUsd, leadId, ok, error |
 | Deal | leadId, title, value, currency, status (OPEN/WON/LOST), closedAt |
-| Meeting | leadId, startsAt, durationMin, location/link, notes, reminderSentAt |
+| Meeting | leadId, startsAt, durationMin, location/link, notes |
 
-LangGraph checkpoint tables live in the same Postgres (separate schema `langgraph`).
-
----
-
-## Agent graph (`apps/agents`)
-
-State: `lead, history, audit, research, scripts, request, next_action, reply, classification`.
-
-Nodes: `research_node` → `audit_node` → `script_writer_node`; `followup_node` (RAG over pgvector
-history); `reply_classifier_node`; `human_review` (LangGraph `interrupt`). Every node returns a
-Pydantic model. Entry routing by `request.task`. Endpoints `POST /research | /audit | /social | /scripts |
-/followup | /classify` (+ `?stream=1` SSE), `/embed`, `/health`. Prompts in `apps/agents/prompts/*.md`.
+On MongoDB every id is a cuid string stored as `_id`, money fields are `Float` (no Decimal), `LeadTag`
+has its own id plus a unique (leadId, tagId), and `Lock` holds per-key locks.
 
 ---
 
@@ -180,7 +128,7 @@ Pydantic model. Entry routing by `request.task`. Endpoints `POST /research | /au
 - [x] GitHub Actions CI
 - [x] Dockerfiles, Caddy example, README (Windows + Linux VPS)
 
-### Phase 6 — Integrations & automation (n8n)
+### Phase 6 — Integrations & automation (n8n) — removed 2026-11-17 (see Phase 11)
 - [x] Settings → Integrations: create/revoke API token (shown once, only the SHA-256 hash stored)
 - [x] `/api/integrations/*`: ping, leads (bulk add with import cleanup + dedupe, lookup), audit, research, sequence enroll, sequences, replies, meetings
 - [x] Outgoing webhooks (HMAC-SHA256 signed): lead.created, lead.stage_changed, lead.won, reply.received, reply.classified, task.due, meeting.created; test event button
@@ -286,12 +234,152 @@ services and can pay. Done in this order:
 - [x] Automations page (2026-11-13): Run now + per-run settings for the n8n lead finders 01/05/06/07 via signed
       `leadflow-run-*` webhooks (`src/lib/automations/*`, `Settings.automations`, migration
       `20261113120000_automations`); schedule triggers disabled in the workflow files
-- [ ] Later: slimmer web runtime image; CI check that migrations match `schema.prisma` (needs a DB);
-      limit the webhook URL to an allowlist when there's more than one user
+- [ ] Later: slimmer web runtime image; CI check that migrations match `schema.prisma` (needs a DB)
+
+### Phase 11 — n8n and the integration layer removed (2026-11-17)
+- [x] Deleted `integrations/n8n/` (all 7 workflows + API docs), the `n8n` Docker service, its
+      `automation` network and `n8n-data` volume, and the n8n env vars (`N8N_*`, `LEADFLOW_API`,
+      `LEADFLOW_TOKEN`, `LEADFLOW_WEBHOOK_SECRET`, `BOOKING_WEBHOOK_TOKEN`)
+- [x] Deleted the Automations page (`/automations`, `src/lib/automations/*`)
+- [x] Deleted the token API (`/api/integrations/*`, `integration-api.ts`, `leads/ingest.ts`), outgoing
+      webhooks (`src/lib/integrations.ts`: `emitSoon`, `transaction()`, worker `retryWebhooks`, `task.due`)
+      and Settings → Integrations; transactions use `prisma.$transaction` again
+- [x] Migration `20261117120000_remove_integrations` (hand-written, Docker was off): drops `WebhookDelivery`
+      and `Settings.integrationToken*`, `webhook*`, `automations`
+- [x] The YouTube Data API key card moved to its own page, Settings → YouTube API (`/settings/youtube`)
+- Kept: `Lead.intentSignals` / `sourceNeeds` (existing leads keep their source signals; nothing writes new
+  ones) and "n8n" as a hiring keyword in `audit/signals.py` (detects leads that need automation work)
+
+### Phase 12 — Redis removed (2026-11-17)
+- [x] `bullmq` / `ioredis` uninstalled; `redis` service, `redisdata` volume, `REDIS_*` env vars gone
+- [x] Worker runs on plain timers (`worker/index.ts`); Postgres is the queue: AI drafts from tasks with
+      `draft.aiPending` (`draftPendingTasks`), full audits from `Lead.deepAuditQueuedAt` (`takeDeepAudit`,
+      migration `20261117130000_deep_audit_queue`), quick audits from `Lead.triageRequestedAt` as before
+- [x] Daily backup via `backupDue()` (`src/lib/backup-schedule.ts`, tested): from 03:00 local, catches up
+      on start when missed, 3 tries 10 min apart
+- Trade-off: run a single worker (BullMQ shared jobs between several; the claims on tasks, reminders and
+  enrollments still hold, but two workers could draft the same AI task twice)
+
+### Phase 13 — Docker and Postgres removed; MongoDB (2026-11-17)
+- [x] Deleted `docker-compose.yml`, `docker-compose.prod.yml`, both Dockerfiles, `.dockerignore`s and
+      `deploy/Caddyfile` (the VPS/HTTPS setup is gone on purpose); npm `up`/`down`/`logs`/`services:*`
+      replaced by `start:all` / `start:prod` (`scripts/run-all.mjs`, no new dependency)
+- [x] Prisma 7 + `@prisma/adapter-pg` → Prisma 6.19.3 with the MongoDB connector (Prisma 7 has no
+      MongoDB support); `prisma/migrations` and `agents-role.ts` deleted; `npm run db:push` replaces
+      migrate/deploy and runs `prisma/normalize.ts`
+- [x] Local MongoDB 8.0 service turned into replica set `rs0` (mongod.cfg, backup `mongod.cfg.bak`) —
+      Prisma needs transactions; mongosh + Database Tools installed with winget
+- [x] Null handling: client extension (`packages/db/src/nulls.ts`) stores null for unset optional fields
+      on every create (nested too), so `{ field: null }` filters match; `normalize.ts` backfills
+- [x] Postgres-only code replaced: raw SQL cost charts → `costBuckets()` (tested); advisory locks →
+      `Lock` model + `lockedTransaction`/`takeLock`; `skipDuplicates` → filter existing rows first;
+      Json path filters → `findRaw` (`taskIdsWhere`); `nulls: "last"` dropped (empty values sort first
+      ascending); `Decimal` → `Float`
+- [x] Backups: `mongodump --archive --gzip` (URI in a temp owner-only config file), `.archive.gz(.enc)`,
+      restore with `mongorestore --drop`; `MONGO_TOOLS_DIR` env var
+- [x] AI service: psycopg → pymongo (async client for app data, sync client for `MongoDBSaver`);
+      embeddings stored as a float array on Interaction documents, ranked with numpy (`cosine_rank`,
+      tested); onnxruntime import is tried in a child process first because an old Visual C++ runtime
+      crashes the process (history search then switches off)
+- [x] Seed: empty `SEED_OWNER_*` values fall back to the defaults (`||` instead of `??`)
+- Not ported: the restricted DB login for the AI service (local MongoDB has no auth); Docker network
+  containment of Lighthouse subresources
+
+### Phase 14 — AI service and background worker removed (2026-11-17)
+- [x] Deleted `apps/agents` (FastAPI + LangGraph, prompts, Lighthouse, embeddings, pytest suite),
+      `scripts/agents.mjs`, `scripts/run-all.mjs` and the npm scripts `agents*` / `worker`;
+      `npm run start:all` = `scripts/mongo.mjs` + `next dev`, `start:prod` = `mongo.mjs` + `next start`
+- [x] Deleted the worker (`apps/web/worker`): sequence tick, AI drafts, triage / deep audits, meeting
+      reminders, due-task alerts, morning digest, 6-hourly rescore, scheduled backups (`backup-schedule.ts`)
+- [x] Web app: removed `src/lib/ai/*`, `ai-providers`, `triage*`, `digest`, `replies`, `social`,
+      `script-version`, `audit-pdf`, `sequences/engine` + `remap`, `src/hooks/use-agent-task`;
+      `/api/ai/*` and the audit PDF route; pages AI usage, Sequences, Settings → AI providers / YouTube
+      API; AI panels on the lead page (research, scripts, audit, social), reply classifier,
+      add-to-sequence / enrollment controls, bulk "Quick audit", AI draft button and badges on Today,
+      AI cost chart and sequence / A-B tables in analytics, morning digest and auto-audit settings,
+      the `{hook}` template variable; `@react-pdf/renderer` uninstalled
+- [x] Kept and moved: `src/lib/schedule.ts` (working hours, quiet hours, today range — was
+      `sequences/schedule.ts`), `src/lib/dnc.ts` (do-not-contact matching — was in `sequences/engine.ts`)
+- [x] Schema: dropped `ApiKey`, `Script`, `Sequence`, `SequenceStep`, `SequenceEnrollment`, `Audit`,
+      `SocialAudit`, `AiUsageLog`, enums `AiProvider` / `StepMode` / `EnrollmentStatus`,
+      `InteractionType.AI_ACTION`, and the fields for AI settings, YouTube key, digest, triage queue,
+      research cache, script / sequence links, `Task.notifiedAt`, `Meeting.reminderSentAt`
+- [x] Lead score: no audit inputs any more; needs and buying signals come only from the lead source,
+      otherwise a "problem found" note counts (+8)
+- [x] Snoozed tasks wake up when Today loads (was the worker's minute tick)
+- [x] `scripts/mongo.mjs` initiates the replica set through Prisma (`$runCommandRaw`) instead of the
+      agents venv's pymongo (tested on a throwaway mongod)
+- Left in place: `src/lib/raw-ids.ts` (`taskIdsWhere`) has no callers
+- Gap: nothing creates tasks now (sequences made them; `createReminder` has no UI), so Today shows
+  meetings and leftover tasks only. Follow-up dates are tracked on the lead (filter the leads table)
+
+### Phase 15 — Notifications removed (2026-11-17)
+- [x] Deleted `src/lib/notify.ts`, the bell (`notification-bell.tsx`), `/notifications`, Settings →
+      Notifications, `/api/notifications`, `/api/push`, `public/sw.js`; `web-push` uninstalled
+- [x] Quiet hours removed (Settings → Working hours, `inQuietHours`); `src/lib/crypto.ts` removed (it only
+      stored the Telegram token), so `ENCRYPTION_KEY`, `APP_URL` and `VAPID_*` are no longer used
+- [x] Schema: dropped `Notification`, `NotificationPreference`, `PushSubscription` and
+      `Settings.telegramTokenEnc` / `telegramChatId` / `quietStart` / `quietEnd`; the empty leftover
+      collections from Phases 14–15 were dropped from the dev database
+- [x] Checks: typecheck, lint, 61 Vitest
+
+### Phase 16 — Simplified to a client book (2026-11-18)
+- [x] Removed the Today page (`/` now redirects to `/leads`), tasks (`/tasks` actions, `Task` model,
+      snooze / skip / Mark as sent), the composer and email helpers (`email-compose`, `outreach.ts`,
+      daily send limit), templates (`/templates`, `Template` model), lead scoring (`scoring`, `rescore`,
+      `services`, `Lead.score` / `scoreReason` / `needs` / `intentSignals` / `sourceNeeds`) and analytics
+      (`/analytics`, `analytics.ts`); `schedule.ts`, `raw-ids.ts`, charts and the switch component deleted;
+      `recharts` and `date-fns` uninstalled
+- [x] Settings: Profile and Outreach / Working hours replaced by **Account** (password) and **Region**
+      (timezone + default phone country); `Settings` keeps only `timezone` and `defaultCountry`;
+      `Interaction.templateId` / `variant` dropped
+- [x] Leads table: score column and score / "needs service" filters removed; Kanban cards and the lead
+      page lose the score badge and the Tasks tab; the setup page now lands on `/leads`
+- [x] Seed no longer creates templates or profile settings; the empty `Template` / `Task` collections
+      were dropped from the dev database
+- [x] Checks: typecheck, lint, 30 Vitest
 
 ---
 
-## Current status (2026-11-12)
+## Current status (2026-11-18)
+
+**Simplified to a client book (18 Nov):** see Phases 14–16. Next.js upgraded 16.4.3 → 16.4.6 (with `eslint-config-next`):
+16.4.3 had a security advisory and `next dev` exited after printing it. Verified: production build
+clean (no warnings — `backup.ts` spawn marked `turbopackIgnore`), every page 200 for a signed-in test
+account, and save lead / log conversation / set follow-up checked against the database (test account
+deleted afterwards). Remaining `npm audit` items are in the Prisma 6 CLI (`deepmerge-ts`); the fix is
+Prisma 7, which has no MongoDB support. The app is the Next.js web app + MongoDB:
+leads (import, table, pipeline, client page) and each client's conversation timeline. Checks: typecheck,
+lint, 30 Vitest; `db:push` against the dev database (MongoDB on :27018 via `npm run mongo`). Undo
+snapshots: git refs `refs/backup/before-remove-ai-worker` and `refs/backup/before-simplify` (tracked
+files only). **Open items:** older `Settings` / `Lead` documents still carry fields the schema no longer
+has (harmless; Prisma ignores them).
+
+**AI service and worker removed (17 Nov, later):** see Phase 14. The app is now the Next.js web app
++ MongoDB only. Checks: typecheck, lint, 70 Vitest; `db:push` against the dev database (MongoDB on
+:27018 via `npm run mongo`, because the Windows service couldn't be made a replica set without admin
+rights). A snapshot of the tree before the removal is at git ref `refs/backup/before-remove-ai-worker`.
+**Docker and Postgres removed, MongoDB in (17 Nov):** everything runs from the terminal on the local
+MongoDB 8 service (Phase 13). The old Postgres data stays in the Docker volume untouched — the user chose
+a fresh start. Checks: typecheck, lint, 107 Vitest, 46 pytest, ruff; `db:push` + seed; the full stack ran
+with `npm run start:all` and 33 pages (incl. lead tabs, exports) returned 200 with seeded data; write
+paths checked against the live DB (transactions, stage change, 5 parallel script saves → versions 1–5,
+sequence → template task → AI task queued and picked up by `draftPendingTasks`, deep-audit claim,
+digest, soft/hard delete with cascade, case-insensitive search, groupBy); a real `mongodump` backup.
+**Actions for the user:**
+- Install the latest Visual C++ Redistributable (`winget install Microsoft.VCRedist.2015+.x64`, admin):
+  with the current 14.31 runtime onnxruntime crashes on import, so semantic history search is off
+  (follow-up drafts still work from recent history).
+- Re-enter AI keys and settings in the app (fresh database). Sign in as `owner@leadflow.local` /
+  `change-me-please` (from the seed — change it in Settings → Profile), or set `SEED_OWNER_*` in `.env`.
+- Optional cleanup: the old Docker volumes (`docker volume ls`), and Docker Desktop itself if nothing
+  else uses it. Old `backups/*.sql.gz` files are Postgres dumps the app no longer lists.
+- Next.js 16.4.3 reports a known security advisory when `next dev` starts; consider upgrading Next.js.
+
+The n8n (Phase 11) and Redis (Phase 12) "actions" from earlier today are obsolete: their migrations and
+containers went away with Postgres and Docker.
+
+### Status 2026-11-12
 
 **Third audit (12 Nov, branch `phase-10-third-audit`):** findings fixed (Phase 10). Checks: typecheck,
 lint, 109 Vitest, 44 pytest, ruff. Docker images weren't rebuilt here.
@@ -365,13 +453,10 @@ Next ideas: deal-size estimate per need (needs a price list); PDF export of the 
       waits up to 660 s for a slow model plus its fallback). Email/follow-up/reply prompts now ask for normal
       capitalization and line breaks.
       A real reply classification ran through it. The OpenCode key still can't call models (needs billing).
-- [ ] n8n: create the owner account at http://localhost:5678; add an IMAP credential to activate workflow 03;
-      set the webhook in Settings → Integrations (`http://localhost:5678/webhook/leadflow`) and activate
-      02/04 (the DB re-seed cleared the webhook; the integration token was restored from `.env`).
 - [ ] Demo data from the seed: 20 leads with fake `*.example` websites (their audits fail by design).
 
 **Ideas for later (all free)**
-- More lead sources via official free tiers (Google Places API, Foursquare Places) as n8n workflows
-- `lead.won` → Telegram / invoice draft workflow; weekly summary workflow
+- More lead sources via official free tiers (Google Places API, Foursquare Places)
+- `lead.won` → Telegram / invoice draft; weekly summary
 - Local LLM support (Ollama) as a fourth provider for zero-cost AI
 - Multi-user / team members (every table already carries `userId`)

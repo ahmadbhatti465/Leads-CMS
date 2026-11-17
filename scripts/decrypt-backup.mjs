@@ -1,6 +1,6 @@
 #!/usr/bin/env node
-// Decrypts a LeadFlow backup made with BACKUP_ENCRYPTION_KEY back into a plain .sql.gz.
-//   node scripts/decrypt-backup.mjs backups/leadflow-2026-11-12-03-00.sql.gz.enc [out.sql.gz]
+// Decrypts a LeadFlow backup made with BACKUP_ENCRYPTION_KEY back into a plain .archive.gz.
+//   node scripts/decrypt-backup.mjs backups/leadflow-2026-11-12-03-00.archive.gz.enc [out.archive.gz]
 // The key is read from BACKUP_ENCRYPTION_KEY (environment, or the repo-root .env).
 // Layout (see apps/web/src/lib/backup-crypto.ts): "LFBK1" | 12-byte IV | ciphertext | 16-byte GCM tag.
 import { createDecipheriv } from "node:crypto";
@@ -15,7 +15,7 @@ const TAG_BYTES = 16;
 
 const [input, outArg] = process.argv.slice(2);
 if (!input) {
-  console.error("Usage: node scripts/decrypt-backup.mjs <backup.sql.gz.enc> [out.sql.gz]");
+  console.error("Usage: node scripts/decrypt-backup.mjs <backup.archive.gz.enc> [out.archive.gz]");
   process.exit(1);
 }
 
@@ -61,4 +61,4 @@ try {
   process.exit(1);
 }
 console.log(`Decrypted → ${output}`);
-console.log("Restore it as described in README → Backups (gunzip, then psql).");
+console.log("Restore it as described in README → Backups (mongorestore --archive --gzip --drop).");

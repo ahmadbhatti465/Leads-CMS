@@ -3,7 +3,6 @@ import { prisma, type Prisma, type SocialPlatform, type InteractionType, type Di
 import { SOCIAL_FIELDS } from "./fields";
 import { domainOf, firstNameOf, normalizeCountry, normalizeEmail, normalizePhone, normalizeUrl } from "./normalize";
 import type { LeadFormValues } from "./schemas";
-import { emitSoon, leadSummary } from "@/lib/integrations";
 
 type Tx = Prisma.TransactionClient;
 
@@ -83,11 +82,11 @@ export async function assertLeadOwner(userId: string, leadId: string) {
 export async function changeStage(tx: Tx, userId: string, leadId: string, toStageId: string | null, reason?: string) {
   const lead = await tx.lead.findFirstOrThrow({
     where: { id: leadId, userId },
-    select: { id: true, name: true, company: true, email: true, phone: true, website: true, niche: true, city: true, country: true, stageId: true, stage: { select: { name: true } } },
+    select: { stageId: true, stage: { select: { name: true } } },
   });
   if (lead.stageId === toStageId) return false;
   const to = toStageId
-    ? await tx.pipelineStage.findFirstOrThrow({ where: { id: toStageId, userId }, select: { name: true, key: true, isWon: true } })
+    ? await tx.pipelineStage.findFirstOrThrow({ where: { id: toStageId, userId }, select: { name: true } })
     : null;
   await tx.lead.update({ where: { id: leadId }, data: { stageId: toStageId } });
   await tx.interaction.create({
@@ -99,8 +98,6 @@ export async function changeStage(tx: Tx, userId: string, leadId: string, toStag
       body: reason,
     },
   });
-  emitSoon(userId, "lead.stage_changed", { lead: leadSummary(lead), from: lead.stage?.name ?? null, to: to?.name ?? null, toKey: to?.key ?? null });
-  if (to?.isWon) emitSoon(userId, "lead.won", { lead: leadSummary(lead), stage: to.name });
   return true;
 }
 

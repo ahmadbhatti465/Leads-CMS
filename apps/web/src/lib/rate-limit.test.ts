@@ -24,7 +24,7 @@ describe("FailureLimiter", () => {
 
 describe("clientIp", () => {
   it("trusts only the address the proxy appended, not ones the client sent", () => {
-    // Client forged "6.6.6.6"; Caddy appended the real address last.
+    // Client forged "6.6.6.6"; the proxy appended the real address last.
     expect(clientIp(new Headers({ "x-forwarded-for": "6.6.6.6, 1.2.3.4" }), 1)).toBe("1.2.3.4");
     expect(clientIp(new Headers({ "x-forwarded-for": "1.2.3.4" }), 1)).toBe("1.2.3.4");
   });

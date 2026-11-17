@@ -5,8 +5,10 @@ import bcrypt from "bcryptjs";
 import { AuthError, CredentialsSignin } from "next-auth";
 import { redirect } from "next/navigation";
 import { z } from "zod";
-import { prisma, DEFAULT_STAGES, DEFAULT_MODELS } from "@leadflow/db";
+import { prisma, DEFAULT_STAGES } from "@leadflow/db";
 import { signIn, signOut } from "@/auth";
+import { lockedTransaction, takeLock } from "@/lib/lock";
+
 
 export type FormState = { error?: string } | undefined;
 
@@ -60,8 +62,8 @@ export async function setupOwner(_prev: FormState, formData: FormData): Promise<
   const passwordHash = await bcrypt.hash(password, 12);
 
   // A lock + re-check inside the transaction, so two simultaneous setups can't both create an owner.
-  const created = await prisma.$transaction(async (tx) => {
-    await tx.$executeRaw`SELECT pg_advisory_xact_lock(724501)`; // returns void: $queryRaw can't read it
+  const created = await lockedTransaction(async (tx) => {
+    await takeLock(tx, "first-run-setup");
     if ((await tx.user.count()) > 0) return false;
     await tx.user.create({
       data: {
@@ -69,7 +71,7 @@ export async function setupOwner(_prev: FormState, formData: FormData): Promise<
         email,
         passwordHash,
         role: "OWNER",
-        settings: { create: { myName: name, defaultModels: DEFAULT_MODELS } },
+        settings: { create: {} },
         stages: { create: DEFAULT_STAGES.map((s, order) => ({ ...s, order })) },
       },
     });
@@ -78,7 +80,7 @@ export async function setupOwner(_prev: FormState, formData: FormData): Promise<
   if (!created) redirect("/login");
 
   try {
-    await signIn("credentials", { email, password, redirectTo: "/settings/profile" });
+    await signIn("credentials", { email, password, redirectTo: "/leads" });
   } catch (err) {
     if (err instanceof AuthError) return { error: "Account created, but sign-in failed. Try logging in." };
     throw err;

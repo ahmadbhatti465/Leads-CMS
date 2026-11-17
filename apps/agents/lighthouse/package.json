@@ -1,8 +1,0 @@
-{
-  "name": "leadflow-lighthouse",
-  "private": true,
-  "description": "Local Lighthouse CLI used by the website audit agent (free, runs headless Chrome).",
-  "dependencies": {
-    "lighthouse": "^13.6.0"
-  }
-}

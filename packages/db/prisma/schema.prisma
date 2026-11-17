@@ -1,14 +1,14 @@
-// LeadFlow database schema.
-// Every user-owned row carries userId so team members can be added later.
+// LeadFlow database schema (MongoDB). Apply with `npm run db:push` — MongoDB has no migrations.
+// Every user-owned document carries userId so team members can be added later.
+// MongoDB must run as a replica set (Prisma needs transactions); see README.
 
 generator client {
-  provider     = "prisma-client"
-  output       = "../src/generated/prisma"
-  moduleFormat = "esm"
+  provider = "prisma-client-js"
 }
 
 datasource db {
-  provider = "postgresql"
+  provider = "mongodb"
+  url      = env("DATABASE_URL")
 }
 
 // ───────────────────────────── Enums ─────────────────────────────
@@ -16,12 +16,6 @@ datasource db {
 enum Role {
   OWNER
   MEMBER
-}
-
-enum AiProvider {
-  GEMINI
-  OPENCODE
-  OPENROUTER
 }
 
 enum SocialPlatform {
@@ -49,7 +43,6 @@ enum InteractionType {
   DM
   NOTE
   STAGE_CHANGE
-  AI_ACTION
   MEETING
 }
 
@@ -67,52 +60,6 @@ enum ReplyClass {
   NOT_INTERESTED
   UNSUBSCRIBE
   OUT_OF_OFFICE
-}
-
-enum ScriptKind {
-  LOOM
-  CALL
-  COLD_EMAIL
-  FOLLOWUP_EMAIL
-  DM_INSTAGRAM
-  DM_LINKEDIN
-  DM_FACEBOOK
-}
-
-enum Channel {
-  EMAIL
-  CALL
-  LOOM
-  DM
-}
-
-enum StepMode {
-  TEMPLATE
-  AI
-}
-
-enum EnrollmentStatus {
-  ACTIVE
-  PAUSED
-  COMPLETED
-  STOPPED
-}
-
-enum TaskType {
-  EMAIL
-  CALL
-  LOOM
-  DM
-  FOLLOWUP
-  REMINDER
-  MEETING
-}
-
-enum TaskStatus {
-  OPEN
-  DONE
-  SKIPPED
-  SNOOZED
 }
 
 enum JobStatus {
@@ -137,119 +84,42 @@ enum DealStatus {
 // ───────────────────────────── Users & settings ─────────────────────────────
 
 model User {
-  id           String   @id @default(cuid())
-  email        String   @unique
-  name         String?
-  passwordHash String
-  role         Role     @default(OWNER)
+  id             String   @id @default(cuid()) @map("_id")
+  email          String   @unique
+  name           String?
+  passwordHash   String
+  role           Role     @default(OWNER)
   // Bumped on password change: sessions signed with an older value stop working.
-  sessionVersion Int    @default(0)
-  createdAt    DateTime @default(now())
-  updatedAt    DateTime @updatedAt
+  sessionVersion Int      @default(0)
+  createdAt      DateTime @default(now())
+  updatedAt      DateTime @updatedAt
 
-  settings                Settings?
-  apiKeys                 ApiKey[]
-  leads                   Lead[]
-  stages                  PipelineStage[]
-  tags                    Tag[]
-  customFields            CustomField[]
-  templates               Template[]
-  sequences               Sequence[]
-  tasks                   Task[]
-  notifications           Notification[]
-  notificationPreferences NotificationPreference[]
-  pushSubscriptions       PushSubscription[]
-  doNotContact            DoNotContact[]
-  importJobs              ImportJob[]
-  importPresets           ImportMappingPreset[]
-  aiUsage                 AiUsageLog[]
-  webhookDeliveries       WebhookDelivery[]
+  settings      Settings?
+  leads         Lead[]
+  stages        PipelineStage[]
+  tags          Tag[]
+  customFields  CustomField[]
+  doNotContact  DoNotContact[]
+  importJobs    ImportJob[]
+  importPresets ImportMappingPreset[]
 }
 
 model Settings {
-  id     String @id @default(cuid())
+  id     String @id @default(cuid()) @map("_id")
   userId String @unique
   user   User   @relation(fields: [userId], references: [id], onDelete: Cascade)
 
-  // Profile — fed to the AI for personalization
-  myName         String?
-  businessName   String?
-  signature      String?
-  services       String?
-  portfolioLinks String[] @default([])
-  pastResults    String?
-  bookingLink    String?
-
-  // Outreach
-  dailyEmailLimit     Int      @default(40)
-  optOutFooterEnabled Boolean  @default(false)
-  optOutFooterText    String   @default("If this isn't relevant, just reply \"no thanks\" and I won't email again.")
-  defaultCountry      String   @default("PK")
-  preferredNiches     String[] @default([])
-  offeredServices     String[] @default([]) // service keys we sell (web, mobile, ai…); empty = all
-  autoTriage          Boolean  @default(true) // worker quick-audits new leads with a website (free)
-  deepAuditMinScore   Int      @default(45) // full audit (Lighthouse) once the score reaches this; 0 = off
-  deepAuditAi         Boolean  @default(false) // let automatic full audits use AI (costs credit)
-
-  // Time
-  timezone      String @default("Asia/Karachi")
-  workStartHour Int    @default(9)
-  workEndHour   Int    @default(18)
-  workDays      Int[]  @default([1, 2, 3, 4, 5, 6]) // 0 = Sunday
-
-  // AI
-  defaultProvider  AiProvider @default(OPENROUTER)
-  defaultModels    Json       @default("{}") // { GEMINI: "...", OPENCODE: "...", OPENROUTER: "..." }
-  agentOverrides   Json       @default("{}") // { script_writer: { provider, model }, ... }
-  monthlyBudgetUsd Decimal?   @db.Decimal(10, 2)
-  budgetHardStop   Boolean    @default(false) // refuse AI calls once the monthly budget is spent
-
-  // Notifications
-  telegramTokenEnc   String?
-  youtubeApiKeyEnc   String? // AES-256-GCM; optional free YouTube Data API key for social audits
-  youtubeApiKeyLast4 String?
-  telegramChatId     String?
-  digestEnabled      Boolean @default(false)
-  digestTime         String  @default("08:30") // HH:mm in timezone
-  digestLastSentOn   String? // yyyy-mm-dd (user's timezone) — prevents double digests
-
-  // Integrations (n8n etc.)
-  integrationTokenHash   String?   @unique // sha256 of the API token; the token itself is shown once
-  integrationTokenLast4  String?
-  integrationTokenUsedAt DateTime?
-  webhookUrl             String?
-  webhookSecretEnc       String? // HMAC signing secret (encrypted)
-  webhookEvents          String[]  @default([])
-  // n8n lead finders started from the Automations page: { osm: { settings, lastRunAt }, ... }
-  automations            Json      @default("{}")
-  quietStart             String? // HH:mm
-  quietEnd               String? // HH:mm
+  timezone       String @default("Asia/Karachi") // dates are shown in this timezone
+  defaultCountry String @default("PK") // phone numbers without a country code are read as this country
 
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
 }
 
-/// Encrypted AI provider API keys (AES-256-GCM). Never returned to the browser.
-model ApiKey {
-  id           String     @id @default(cuid())
-  userId       String
-  user         User       @relation(fields: [userId], references: [id], onDelete: Cascade)
-  provider     AiProvider
-  ciphertext   String
-  last4        String
-  lastTestedAt DateTime?
-  lastTestOk   Boolean?
-  lastTestMsg  String?
-  createdAt    DateTime   @default(now())
-  updatedAt    DateTime   @updatedAt
-
-  @@unique([userId, provider])
-}
-
 // ───────────────────────────── Leads ─────────────────────────────
 
 model PipelineStage {
-  id        String   @id @default(cuid())
+  id        String   @id @default(cuid()) @map("_id")
   userId    String
   user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
   key       String
@@ -268,64 +138,49 @@ model PipelineStage {
 }
 
 model Lead {
-  id                String         @id @default(cuid())
-  userId            String
-  user              User           @relation(fields: [userId], references: [id], onDelete: Cascade)
-  name              String
-  firstName         String?
-  company           String?
-  email             String?
-  phone             String?
-  website           String?
-  websiteDomain     String?
-  country           String?
-  city              String?
-  niche             String?
-  source            String?
-  notes             String?
-  problemFound      String?
-  research          Json? // cached website research (AI)
-  needs             String[]       @default([]) // services the latest audit says they need (high/medium)
-  triageRequestedAt DateTime? // queued for a quick audit by the worker
-  intentSignals     String[]       @default([]) // buying signals from the lead source, e.g. "Hiring: Flutter developer (HN, Oct 2026)"
-  sourceNeeds       String[]       @default([]) // service keys the source implies (hiring a mobile dev → mobile)
-  researchedAt      DateTime?
-  score             Int            @default(0)
-  scoreReason       String?
-  dealValue         Decimal?       @db.Decimal(12, 2)
-  stageId           String?
-  stage             PipelineStage? @relation(fields: [stageId], references: [id], onDelete: SetNull)
-  stageOrder        Float          @default(0) // position within a Kanban column
-  nextFollowUpAt    DateTime?
-  lastContactedAt   DateTime?
-  customValues      Json           @default("{}")
-  deletedAt         DateTime?
-  createdAt         DateTime       @default(now())
-  updatedAt         DateTime       @updatedAt
+  id              String         @id @default(cuid()) @map("_id")
+  userId          String
+  user            User           @relation(fields: [userId], references: [id], onDelete: Cascade)
+  name            String
+  firstName       String?
+  company         String?
+  email           String?
+  phone           String?
+  website         String?
+  websiteDomain   String?
+  country         String?
+  city            String?
+  niche           String?
+  source          String?
+  notes           String?
+  problemFound    String?
+  dealValue       Float?
+  stageId         String?
+  stage           PipelineStage? @relation(fields: [stageId], references: [id], onDelete: SetNull)
+  stageOrder      Float          @default(0) // position within a Kanban column
+  nextFollowUpAt  DateTime?
+  lastContactedAt DateTime?
+  customValues    Json           @default("{}")
+  deletedAt       DateTime?
+  createdAt       DateTime       @default(now())
+  updatedAt       DateTime       @updatedAt
 
   socials      LeadSocial[]
   tags         LeadTag[]
   interactions Interaction[]
-  scripts      Script[]
-  audits       Audit[]
-  socialAudits SocialAudit[]
-  enrollments  SequenceEnrollment[]
-  tasks        Task[]
   deals        Deal[]
   meetings     Meeting[]
-  aiUsage      AiUsageLog[]
 
   @@index([userId, deletedAt, stageId])
   @@index([userId, email])
   @@index([userId, phone])
   @@index([userId, websiteDomain])
   @@index([userId, nextFollowUpAt])
-  @@index([userId, score])
   @@index([userId, createdAt])
 }
 
 model LeadSocial {
-  id        String         @id @default(cuid())
+  id        String         @id @default(cuid()) @map("_id")
   leadId    String
   lead      Lead           @relation(fields: [leadId], references: [id], onDelete: Cascade)
   platform  SocialPlatform
@@ -339,7 +194,7 @@ model LeadSocial {
 }
 
 model CustomField {
-  id        String          @id @default(cuid())
+  id        String          @id @default(cuid()) @map("_id")
   userId    String
   user      User            @relation(fields: [userId], references: [id], onDelete: Cascade)
   key       String
@@ -353,7 +208,7 @@ model CustomField {
 }
 
 model Tag {
-  id        String    @id @default(cuid())
+  id        String    @id @default(cuid()) @map("_id")
   userId    String
   user      User      @relation(fields: [userId], references: [id], onDelete: Cascade)
   name      String
@@ -366,251 +221,41 @@ model Tag {
 }
 
 model LeadTag {
+  id        String   @id @default(cuid()) @map("_id")
   leadId    String
   tagId     String
   lead      Lead     @relation(fields: [leadId], references: [id], onDelete: Cascade)
   tag       Tag      @relation(fields: [tagId], references: [id], onDelete: Cascade)
   createdAt DateTime @default(now())
 
-  @@id([leadId, tagId])
+  @@unique([leadId, tagId])
   @@index([tagId])
 }
 
 /// One item on a lead's unified timeline.
 model Interaction {
-  id             String                      @id @default(cuid())
+  id             String          @id @default(cuid()) @map("_id")
   leadId         String
-  lead           Lead                        @relation(fields: [leadId], references: [id], onDelete: Cascade)
+  lead           Lead            @relation(fields: [leadId], references: [id], onDelete: Cascade)
   type           InteractionType
-  direction      Direction                   @default(NONE)
+  direction      Direction       @default(NONE)
   platform       String? // e.g. gmail, instagram, linkedin, phone
   subject        String?
   body           String?
   outcome        String? // call outcome, stage change "from → to", etc.
   url            String? // Loom link etc.
-  meta           Json                        @default("{}")
+  meta           Json            @default("{}")
   classification ReplyClass?
-  scriptId       String?
-  templateId     String?
-  sequenceStepId String?
-  variant        String? // "A" | "B"
-  occurredAt     DateTime                    @default(now())
-  embedding      Unsupported("vector(384)")?
-  createdAt      DateTime                    @default(now())
-  updatedAt      DateTime                    @updatedAt
+  occurredAt     DateTime        @default(now())
+  createdAt      DateTime        @default(now())
+  updatedAt      DateTime        @updatedAt
 
   @@index([leadId, occurredAt])
   @@index([type, direction, occurredAt])
-  @@index([templateId])
-  @@index([sequenceStepId])
-}
-
-model Script {
-  id        String     @id @default(cuid())
-  leadId    String
-  lead      Lead       @relation(fields: [leadId], references: [id], onDelete: Cascade)
-  kind      ScriptKind
-  version   Int        @default(1)
-  tone      String     @default("friendly")
-  language  String     @default("en")
-  title     String?
-  content   Json // { subjects?: string[], body: string, sections?: [...] }
-  provider  String?
-  model     String?
-  inputHash String? // identical requests reuse saved scripts instead of paying for AI again
-  sequence  Int? // position within an email sequence (0 = cold email)
-  usedAt    DateTime?
-  createdAt DateTime   @default(now())
-  updatedAt DateTime   @updatedAt
-
-  @@index([leadId, kind, version])
-  @@index([leadId, inputHash])
-}
-
-model Template {
-  id        String     @id @default(cuid())
-  userId    String
-  user      User       @relation(fields: [userId], references: [id], onDelete: Cascade)
-  name      String
-  kind      ScriptKind
-  subject   String?
-  body      String
-  language  String     @default("en")
-  isActive  Boolean    @default(true)
-  createdAt DateTime   @default(now())
-  updatedAt DateTime   @updatedAt
-
-  @@index([userId, kind])
-}
-
-// ───────────────────────────── Sequences & tasks ─────────────────────────────
-
-model Sequence {
-  id          String               @id @default(cuid())
-  userId      String
-  user        User                 @relation(fields: [userId], references: [id], onDelete: Cascade)
-  name        String
-  description String?
-  isActive    Boolean              @default(true)
-  createdAt   DateTime             @default(now())
-  updatedAt   DateTime             @updatedAt
-  steps       SequenceStep[]
-  enrollments SequenceEnrollment[]
-}
-
-model SequenceStep {
-  id          String   @id @default(cuid())
-  sequenceId  String
-  sequence    Sequence @relation(fields: [sequenceId], references: [id], onDelete: Cascade)
-  order       Int
-  dayOffset   Int // days after enrollment start
-  channel     Channel
-  mode        StepMode @default(TEMPLATE)
-  templateId  String?
-  templateBId String? // optional A/B variant
-  instruction String? // extra guidance for the AI follow-up agent
-  createdAt   DateTime @default(now())
-  updatedAt   DateTime @updatedAt
-  tasks       Task[]
-
-  @@unique([sequenceId, order])
-}
-
-model SequenceEnrollment {
-  id           String           @id @default(cuid())
-  leadId       String
-  lead         Lead             @relation(fields: [leadId], references: [id], onDelete: Cascade)
-  sequenceId   String
-  sequence     Sequence         @relation(fields: [sequenceId], references: [id], onDelete: Cascade)
-  status       EnrollmentStatus @default(ACTIVE)
-  currentStep  Int              @default(0) // order of the next step to run
-  startedAt    DateTime         @default(now())
-  nextRunAt    DateTime?
-  pausedReason String?
-  createdAt    DateTime         @default(now())
-  updatedAt    DateTime         @updatedAt
-  tasks        Task[]
-
-  @@unique([leadId, sequenceId])
-  @@index([status, nextRunAt])
-}
-
-model Task {
-  id           String              @id @default(cuid())
-  userId       String
-  user         User                @relation(fields: [userId], references: [id], onDelete: Cascade)
-  leadId       String?
-  lead         Lead?               @relation(fields: [leadId], references: [id], onDelete: Cascade)
-  enrollmentId String?
-  // SetNull: deleting a sequence keeps its tasks as history.
-  enrollment   SequenceEnrollment? @relation(fields: [enrollmentId], references: [id], onDelete: SetNull)
-  stepId       String?
-  step         SequenceStep?       @relation(fields: [stepId], references: [id], onDelete: SetNull)
-  type         TaskType
-  title        String
-  dueAt        DateTime
-  status       TaskStatus          @default(OPEN)
-  draft        Json? // { subject, body, channel, suggestion }
-  variant      String?
-  templateId   String? // template used for this step (A/B stats)
-  completedAt  DateTime?
-  notifiedAt   DateTime?
-  createdAt    DateTime            @default(now())
-  updatedAt    DateTime            @updatedAt
-
-  @@index([userId, status, dueAt])
-  @@index([leadId])
-}
-
-// ───────────────────────────── Audit ─────────────────────────────
-
-// One audit of one social profile. Never scraped: YouTube official data, or what the user pasted/typed.
-model SocialAudit {
-  id        String         @id @default(cuid())
-  leadId    String
-  lead      Lead           @relation(fields: [leadId], references: [id], onDelete: Cascade)
-  platform  SocialPlatform
-  url       String?
-  source    String // youtube_api | youtube_rss | assisted | manual
-  metrics   Json // followers, last_post_date, posts_last_30_days, has_link_in_bio, …
-  issues    Json // [{ title, detail, impact, category, fix }]
-  score     Int // 0–100 profile health, higher = fewer problems
-  summary   String?
-  hook      String?
-  createdAt DateTime       @default(now())
-  updatedAt DateTime       @updatedAt
-
-  @@index([leadId, platform, createdAt])
-}
-
-model Audit {
-  id                String    @id @default(cuid())
-  leadId            String
-  lead              Lead      @relation(fields: [leadId], references: [id], onDelete: Cascade)
-  url               String
-  status            JobStatus @default(PENDING)
-  raw               Json? // on-page checks
-  lighthouseMobile  Json?
-  lighthouseDesktop Json?
-  problems          Json? // [{ title, detail, impact: high|medium|low, fix }]
-  summary           String?
-  hook              String?
-  severity          Int? // 0–100, higher = more problems
-  depth             String    @default("full") // quick = worker triage (no Lighthouse, no AI)
-  needs             Json? // [{ service, level, reasons[] }] — every service, filtered by Settings.offeredServices at use
-  fit               Json? // { budget, intent, signals[] }
-  error             String?
-  createdAt         DateTime  @default(now())
-  updatedAt         DateTime  @updatedAt
-
-  @@index([leadId, createdAt])
-}
-
-// ───────────────────────────── Notifications ─────────────────────────────
-
-model Notification {
-  id        String    @id @default(cuid())
-  userId    String
-  user      User      @relation(fields: [userId], references: [id], onDelete: Cascade)
-  type      String // followup_due | overdue | reply | meeting | budget | system
-  title     String
-  body      String?
-  link      String?
-  readAt    DateTime?
-  createdAt DateTime  @default(now())
-  updatedAt DateTime  @updatedAt
-
-  @@index([userId, readAt, createdAt])
-}
-
-model NotificationPreference {
-  id        String   @id @default(cuid())
-  userId    String
-  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
-  type      String
-  inApp     Boolean  @default(true)
-  push      Boolean  @default(true)
-  telegram  Boolean  @default(false)
-  createdAt DateTime @default(now())
-  updatedAt DateTime @updatedAt
-
-  @@unique([userId, type])
-}
-
-model PushSubscription {
-  id        String   @id @default(cuid())
-  userId    String
-  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
-  endpoint  String   @unique
-  p256dh    String
-  auth      String
-  userAgent String?
-  createdAt DateTime @default(now())
-  updatedAt DateTime @updatedAt
 }
 
 model DoNotContact {
-  id        String   @id @default(cuid())
+  id        String   @id @default(cuid()) @map("_id")
   userId    String
   user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
   kind      DncKind
@@ -625,7 +270,7 @@ model DoNotContact {
 // ───────────────────────────── Import ─────────────────────────────
 
 model ImportJob {
-  id         String    @id @default(cuid())
+  id         String    @id @default(cuid()) @map("_id")
   userId     String
   user       User      @relation(fields: [userId], references: [id], onDelete: Cascade)
   fileName   String
@@ -642,7 +287,7 @@ model ImportJob {
 }
 
 model ImportMappingPreset {
-  id        String   @id @default(cuid())
+  id        String   @id @default(cuid()) @map("_id")
   userId    String
   user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
   name      String
@@ -653,53 +298,14 @@ model ImportMappingPreset {
   @@unique([userId, name])
 }
 
-// ───────────────────────────── AI usage, deals, meetings ─────────────────────────────
-
-model AiUsageLog {
-  id           String   @id @default(cuid())
-  userId       String
-  user         User     @relation(fields: [userId], references: [id], onDelete: Cascade)
-  leadId       String?
-  lead         Lead?    @relation(fields: [leadId], references: [id], onDelete: SetNull)
-  agent        String
-  provider     String
-  model        String
-  inputTokens  Int      @default(0)
-  outputTokens Int      @default(0)
-  costUsd      Decimal  @default(0) @db.Decimal(10, 6)
-  ok           Boolean  @default(true)
-  error        String?
-  cached       Boolean  @default(false)
-  createdAt    DateTime @default(now())
-  updatedAt    DateTime @updatedAt
-
-  @@index([userId, createdAt])
-}
-
-/// Outgoing webhook events (outbox). Delivered right away; failures are retried by the worker with
-/// back-off. Delivered rows are deleted; rows that ran out of attempts stay as FAILED for a week.
-model WebhookDelivery {
-  id            String   @id @default(cuid())
-  userId        String
-  user          User     @relation(fields: [userId], references: [id], onDelete: Cascade)
-  event         String
-  data          Json
-  status        String   @default("PENDING") // PENDING | FAILED
-  attempts      Int      @default(0)
-  lastError     String?
-  nextAttemptAt DateTime @default(now())
-  createdAt     DateTime @default(now())
-  updatedAt     DateTime @updatedAt
-
-  @@index([status, nextAttemptAt])
-}
+// ───────────────────────────── Deals & meetings ─────────────────────────────
 
 model Deal {
-  id        String     @id @default(cuid())
+  id        String     @id @default(cuid()) @map("_id")
   leadId    String
   lead      Lead       @relation(fields: [leadId], references: [id], onDelete: Cascade)
   title     String
-  value     Decimal    @db.Decimal(12, 2)
+  value     Float
   currency  String     @default("USD")
   status    DealStatus @default(OPEN)
   closedAt  DateTime?
@@ -711,17 +317,23 @@ model Deal {
 }
 
 model Meeting {
-  id             String    @id @default(cuid())
-  leadId         String
-  lead           Lead      @relation(fields: [leadId], references: [id], onDelete: Cascade)
-  startsAt       DateTime
-  durationMin    Int       @default(30)
-  location       String?
-  notes          String?
-  reminderSentAt DateTime?
-  createdAt      DateTime  @default(now())
-  updatedAt      DateTime  @updatedAt
+  id          String   @id @default(cuid()) @map("_id")
+  leadId      String
+  lead        Lead     @relation(fields: [leadId], references: [id], onDelete: Cascade)
+  startsAt    DateTime
+  durationMin Int      @default(30)
+  location    String?
+  notes       String?
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
 
   @@index([startsAt])
   @@index([leadId])
+}
+
+/// One document per lock key. Transactions that write the same lock conflict, and the loser is
+/// retried (apps/web/src/lib/lock.ts) — MongoDB's stand-in for Postgres advisory locks.
+model Lock {
+  id        String   @id @map("_id")
+  updatedAt DateTime @updatedAt
 }

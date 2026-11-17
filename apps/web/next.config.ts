@@ -1,8 +1,8 @@
 import path from "node:path";
 import type { NextConfig } from "next";
 
-// One .env at the repo root is shared by web, worker, Prisma and agents.
-// The npm scripts load it with scripts/with-env.mjs; in Docker the variables come from docker-compose.
+// One .env at the repo root is shared by the web app and Prisma.
+// The npm scripts load it with scripts/with-env.mjs.
 const repoRoot = path.resolve(import.meta.dirname, "../..");
 
 const dev = process.env.NODE_ENV !== "production";
@@ -15,7 +15,6 @@ const csp = [
   "img-src 'self' data: blob: https:",
   "font-src 'self' data:",
   `connect-src 'self'${dev ? " ws: wss:" : ""}`,
-  "worker-src 'self'",
   "object-src 'none'",
   "base-uri 'self'",
   "form-action 'self'",
@@ -27,7 +26,6 @@ const nextConfig: NextConfig = {
   cacheComponents: false,
   outputFileTracingRoot: repoRoot,
   transpilePackages: ["@leadflow/db"],
-  serverExternalPackages: ["bullmq", "ioredis", "web-push", "@react-pdf/renderer"],
   poweredByHeader: false,
   experimental: {
     // Lead imports are sent in chunks, but a chunk of wide rows can exceed the 1MB default.

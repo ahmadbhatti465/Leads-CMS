@@ -9,8 +9,6 @@ import { domainOf, firstNameOf, normalizeCountry, normalizeEmail, normalizePhone
 import { addInteraction, addMissingSocials } from "@/lib/leads/service";
 import { publicMessage } from "@/lib/errors";
 import { getSettings, requireUserId } from "@/lib/session";
-import { rescoreLeads } from "@/lib/rescore";
-import { emitSoon, leadSummary, transaction } from "@/lib/integrations";
 
 /** Looks up existing leads that share any email, phone or website domain with the file. */
 export async function findExistingMatches(keys: {
@@ -142,7 +140,7 @@ export async function importChunk(
     }
     const draft = sanitizeDraft(item.draft, settings.defaultCountry);
     try {
-      await transaction(async (tx) => {
+      await prisma.$transaction(async (tx) => {
         if (item.action === "merge" && item.mergeInto) {
           const existing = await tx.lead.findFirst({ where: { id: item.mergeInto, userId, deletedAt: null } });
           if (!existing) throw new Error("Lead to merge into no longer exists");
@@ -152,7 +150,9 @@ export async function importChunk(
           }
           await addMissingSocials(tx, existing.id, draft.socials as Partial<Record<SocialPlatform, string>>);
           if (tags.length) {
-            await tx.leadTag.createMany({ data: tags.map((t) => ({ leadId: existing.id, tagId: t.id })), skipDuplicates: true });
+            const has = new Set((await tx.leadTag.findMany({ where: { leadId: existing.id }, select: { tagId: true } })).map((t) => t.tagId));
+            const add = tags.filter((t) => !has.has(t.id));
+            if (add.length) await tx.leadTag.createMany({ data: add.map((t) => ({ leadId: existing.id, tagId: t.id })) });
           }
           merged++;
           return;
@@ -169,7 +169,6 @@ export async function importChunk(
           },
         });
         await addInteraction(tx, lead.id, { type: "NOTE", direction: "NONE", body: `Imported from ${job.fileName}` });
-        emitSoon(userId, "lead.created", { lead: leadSummary(lead), source: `import:${job.fileName}` });
         imported++;
       });
     } catch (err) {
@@ -198,8 +197,6 @@ export async function finishImport(jobId: string, errors: { row: number; error: 
   });
   revalidatePath("/leads");
   revalidatePath("/pipeline");
-  revalidatePath("/");
-  await rescoreLeads({ userId });
   return { ok: true };
 }
 

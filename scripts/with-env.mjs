@@ -2,7 +2,7 @@
 // Loads the repo-root .env (if present) into the environment, then runs `node <args...>`.
 // Used by apps/web scripts. Unlike `node --env-file`, nothing ends up in execArgv/NODE_OPTIONS,
 // which Next.js copies into its build workers (and which rejects --env-file there).
-// In Docker there is no .env file — variables come from docker-compose — so this is a no-op.
+// Without a .env file (variables set some other way) this is a no-op.
 import { spawn } from "node:child_process";
 import { existsSync } from "node:fs";
 import path from "node:path";

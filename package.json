@@ -10,31 +10,25 @@
   },
   "scripts": {
     "dev": "npm run dev -w @leadflow/web",
-    "worker": "npm run worker -w @leadflow/web",
     "build": "npm run db:generate && npm run build -w @leadflow/web",
     "lint": "npm run lint -w @leadflow/web",
     "typecheck": "npm run typecheck --workspaces --if-present",
-    "test": "npm run test --workspaces --if-present && npm run agents:test",
+    "test": "npm run test --workspaces --if-present",
     "db:generate": "npm run generate -w @leadflow/db",
-    "db:migrate": "npm run migrate -w @leadflow/db",
-    "db:deploy": "npm run deploy -w @leadflow/db",
+    "db:push": "npm run push -w @leadflow/db",
     "db:seed": "npm run seed -w @leadflow/db",
-    "db:agents-role": "npm run agents-role -w @leadflow/db",
     "db:studio": "npm run studio -w @leadflow/db",
-    "services:up": "docker compose up -d postgres redis",
-    "services:down": "docker compose down",
-    "up": "docker compose up -d --build",
-    "down": "docker compose stop",
-    "logs": "docker compose logs -f --tail=100 web worker agents",
-    "agents": "node scripts/agents.mjs dev",
-    "agents:setup": "node scripts/agents.mjs setup",
-    "agents:test": "node scripts/agents.mjs test"
+    "start": "npm run start -w @leadflow/web",
+    "start:all": "node scripts/mongo.mjs && npm run dev",
+    "start:prod": "node scripts/mongo.mjs && npm run start",
+    "mongo": "node scripts/mongo.mjs"
   },
   "allowScripts": {
-    "@prisma/engines@7.10.1": true,
     "esbuild@0.28.2": true,
-    "prisma@7.10.1": true,
     "unrs-resolver@1.12.2": true,
-    "msgpackr-extract": false
+    "msgpackr-extract": false,
+    "@prisma/client@6.19.3": true,
+    "@prisma/engines@6.19.3": true,
+    "prisma@6.19.3": true
   }
 }

@@ -58,7 +58,7 @@ export function StagesEditor({ initial }: { initial: Stage[] }) {
     <Card>
       <CardHeader>
         <CardTitle>Pipeline stages</CardTitle>
-        <CardDescription>Rename, recolor and reorder your stages. Mark which stages count as won or lost for analytics.</CardDescription>
+        <CardDescription>Rename, recolor and reorder your stages. Mark which stages count as won or lost.</CardDescription>
       </CardHeader>
       <CardContent className="grid gap-2">
         {stages.map((st, i) => (

@@ -5,12 +5,8 @@ import { usePathname } from "next/navigation";
 import { cn } from "@/lib/utils";
 
 export const SETTINGS_SECTIONS = [
-  { href: "/settings/profile", label: "Profile" },
-  { href: "/settings/ai", label: "AI providers" },
-  { href: "/settings/outreach", label: "Outreach" },
-  { href: "/settings/hours", label: "Working hours" },
-  { href: "/settings/notifications", label: "Notifications" },
-  { href: "/settings/integrations", label: "Integrations (n8n)" },
+  { href: "/settings/profile", label: "Account" },
+  { href: "/settings/region", label: "Region" },
   { href: "/settings/pipeline", label: "Pipeline stages" },
   { href: "/settings/tags", label: "Tags" },
   { href: "/settings/fields", label: "Custom fields" },

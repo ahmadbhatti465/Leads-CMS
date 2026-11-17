@@ -12,7 +12,6 @@ import { Textarea } from "@/components/ui/textarea";
 import { CALL_OUTCOMES, DM_PLATFORMS, type InteractionKind } from "@/lib/leads/schemas";
 import { cn } from "@/lib/utils";
 import { toastResult } from "@/lib/toast-result";
-import { ReplyClassifier } from "./reply-classifier";
 
 export const LOG_KINDS: { kind: InteractionKind; label: string; icon: LucideIcon }[] = [
   { kind: "email_sent", label: "Email sent", icon: Mail },
@@ -54,14 +53,12 @@ export function QuickLogDialog({
   kind,
   onOpenChange,
   onKindChange,
-  onReplyLogged,
 }: {
   leadId: string;
   open: boolean;
   kind: InteractionKind;
   onOpenChange: (open: boolean) => void;
   onKindChange: (kind: InteractionKind) => void;
-  onReplyLogged?: (interactionId: string) => void;
 }) {
   const [values, setValues] = useState<Values>(EMPTY);
   const [pending, startTransition] = useTransition();
@@ -87,7 +84,6 @@ export function QuickLogDialog({
       if (toastResult(res)) {
         setValues(EMPTY);
         onOpenChange(false);
-        if (kind === "reply" && res.ok) onReplyLogged?.(res.data.interactionId);
       }
     });
   }
@@ -220,7 +216,6 @@ export function QuickLogDialog({
 export function QuickLogBar({ leadId }: { leadId: string }) {
   const [open, setOpen] = useState(false);
   const [kind, setKind] = useState<InteractionKind>("note");
-  const [classifyId, setClassifyId] = useState<string | null>(null);
 
   useEffect(() => {
     function onKey(e: KeyboardEvent) {
@@ -261,9 +256,7 @@ export function QuickLogBar({ leadId }: { leadId: string }) {
         kind={kind}
         onOpenChange={setOpen}
         onKindChange={setKind}
-        onReplyLogged={setClassifyId}
       />
-      {classifyId && <ReplyClassifier interactionId={classifyId} onClose={() => setClassifyId(null)} />}
     </>
   );
 }

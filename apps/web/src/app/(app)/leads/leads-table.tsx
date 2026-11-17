@@ -10,10 +10,9 @@ import {
   type ColumnDef,
   type RowSelectionState,
 } from "@tanstack/react-table";
-import { ArrowDown, ArrowUp, ArrowUpDown, ChevronLeft, ChevronRight, Download, Gauge, Loader2, Search, Tag, Trash2, X } from "lucide-react";
+import { ArrowDown, ArrowUp, ArrowUpDown, ChevronLeft, ChevronRight, Download, Loader2, Search, Tag, Trash2, X } from "lucide-react";
 import { toast } from "sonner";
-import { StageBadge, ScoreBadge, TagPill } from "@/components/leads/badges";
-import { AddToSequence } from "@/components/outreach/add-to-sequence";
+import { StageBadge, TagPill } from "@/components/leads/badges";
 import { Button } from "@/components/ui/button";
 import {
   DropdownMenu,
@@ -27,10 +26,9 @@ import { Input } from "@/components/ui/input";
 import { Checkbox } from "@/components/ui/misc";
 import { NativeSelect } from "@/components/ui/native-select";
 import { downloadText } from "@/lib/download";
-import { serviceLabel } from "@/lib/services";
 import { formatDate, relativeTime } from "@/lib/time";
 import { cn } from "@/lib/utils";
-import { bulkSetStage, bulkTag, deleteLeads, requestTriage } from "./actions";
+import { bulkSetStage, bulkTag, deleteLeads } from "./actions";
 
 export type LeadRow = {
   id: string;
@@ -43,9 +41,6 @@ export type LeadRow = {
   niche: string | null;
   country: string | null;
   city: string | null;
-  score: number;
-  scoreReason: string | null;
-  needs: string[];
   lastContactedAt: string | null;
   nextFollowUpAt: string | null;
   createdAt: string;
@@ -97,9 +92,7 @@ export function LeadsTable({
   stages,
   tags,
   niches,
-  services,
   countries,
-  sequences,
 }: {
   rows: LeadRow[];
   total: number;
@@ -109,9 +102,7 @@ export function LeadsTable({
   stages: Option[];
   tags: Option[];
   niches: string[];
-  services: readonly { key: string; label: string }[];
   countries: string[];
-  sequences: { id: string; name: string }[];
 }) {
   const { params, set, pending } = useQueryState();
   const [q, setQ] = useState(params.get("q") ?? "");
@@ -177,20 +168,6 @@ export function LeadsTable({
         cell: ({ row: { original: l } }) => (l.stage ? <StageBadge {...l.stage} /> : <span className="text-muted-foreground">—</span>),
       },
       {
-        id: "score",
-        header: () => <SortHeader label="Score" field="score" />,
-        cell: ({ row: { original: l } }) => (
-          <div className="min-w-24">
-            <ScoreBadge score={l.score} reason={l.scoreReason} />
-            {l.needs.length > 0 && (
-              <div className="mt-1 max-w-40 truncate text-xs text-muted-foreground" title={l.needs.map(serviceLabel).join(", ")}>
-                Needs {l.needs.map(serviceLabel).join(", ")}
-              </div>
-            )}
-          </div>
-        ),
-      },
-      {
         id: "niche",
         header: () => <SortHeader label="Niche" field="niche" />,
         cell: ({ row: { original: l } }) => (
@@ -239,7 +216,7 @@ export function LeadsTable({
 
   const selectedIds = Object.keys(selection).filter((k) => selection[k]);
   const pages = Math.max(1, Math.ceil(total / pageSize));
-  const activeFilters = ["q", "stage", "tag", "niche", "country", "need", "minScore", "contacted", "followUp"].filter((k) => params.get(k));
+  const activeFilters = ["q", "stage", "tag", "niche", "country", "contacted", "followUp"].filter((k) => params.get(k));
 
   async function runBulk(fn: () => Promise<{ ok: boolean; message?: string; error?: string }>) {
     setBusy(true);
@@ -311,14 +288,6 @@ export function LeadsTable({
             </option>
           ))}
         </NativeSelect>
-        <NativeSelect aria-label="Needs service" value={params.get("need") ?? ""} onChange={(e) => set({ need: e.target.value || null })}>
-          <option value="">Any service need</option>
-          {services.map((sv) => (
-            <option key={sv.key} value={sv.key}>
-              Needs {sv.label}
-            </option>
-          ))}
-        </NativeSelect>
         <NativeSelect aria-label="Last contacted" value={params.get("contacted") ?? ""} onChange={(e) => set({ contacted: e.target.value || null })}>
           <option value="">Any contact date</option>
           <option value="7d">Contacted last 7 days</option>
@@ -335,17 +304,6 @@ export function LeadsTable({
         </NativeSelect>
       </div>
       <div className="flex flex-wrap items-center gap-2">
-        <NativeSelect
-          aria-label="Minimum score"
-          value={params.get("minScore") ?? ""}
-          onChange={(e) => set({ minScore: e.target.value || null })}
-          wrapperClassName="w-40"
-        >
-          <option value="">Any score</option>
-          <option value="40">Score 40+</option>
-          <option value="60">Score 60+</option>
-          <option value="80">Score 80+</option>
-        </NativeSelect>
         {activeFilters.length > 0 && (
           <Button
             variant="ghost"
@@ -408,10 +366,6 @@ export function LeadsTable({
               ))}
             </DropdownMenuContent>
           </DropdownMenu>
-          <AddToSequence leadIds={selectedIds} sequences={sequences} onDone={() => setSelection({})} />
-          <Button size="sm" variant="outline" onClick={() => runBulk(() => requestTriage(selectedIds))} disabled={busy} title="Free website check by the background worker">
-            <Gauge /> Quick audit
-          </Button>
           <Button size="sm" variant="outline" onClick={exportSelected} disabled={busy}>
             <Download /> Export
           </Button>

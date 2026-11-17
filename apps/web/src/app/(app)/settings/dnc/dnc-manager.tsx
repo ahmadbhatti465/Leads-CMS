@@ -27,8 +27,7 @@ export function DncManager({ entries, matchedLeads }: { entries: Entry[]; matche
         <CardHeader>
           <CardTitle>Do-not-contact list</CardTitle>
           <CardDescription>
-            LeadFlow warns you before you log a message to anyone here and won&apos;t add them to sequences. People who reply
-            “unsubscribe” are added automatically.
+            LeadFlow warns you before you log a message to anyone here.
           </CardDescription>
         </CardHeader>
         <CardContent className="grid gap-4">

@@ -19,20 +19,3 @@ export function TagPill({ name, color, className }: { name: string; color: strin
     </span>
   );
 }
-
-export function ScoreBadge({ score, reason }: { score: number; reason?: string | null }) {
-  const tone =
-    score >= 70
-      ? "bg-success/15 text-success"
-      : score >= 40
-        ? "bg-warning/20 text-amber-700 dark:text-warning"
-        : "bg-muted text-muted-foreground";
-  return (
-    <span
-      title={reason ?? undefined}
-      className={cn("inline-flex h-6 min-w-9 items-center justify-center rounded-md px-1.5 text-xs font-semibold tabular-nums", tone)}
-    >
-      {score}
-    </span>
-  );
-}

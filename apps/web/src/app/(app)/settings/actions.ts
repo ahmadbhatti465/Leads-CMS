@@ -3,29 +3,12 @@
 import bcrypt from "bcryptjs";
 import { revalidatePath } from "next/cache";
 import { z } from "zod";
-import { prisma, AGENT_NAMES, type AiProvider } from "@leadflow/db";
+import { prisma } from "@leadflow/db";
 import { AuthError } from "next-auth";
 import { signIn } from "@/auth";
-import { encryptSecret, decryptSecret } from "@/lib/crypto";
 import { PublicError, publicMessage } from "@/lib/errors";
-import { testProviderKey, PROVIDERS } from "@/lib/ai-providers";
-import { rescoreLeads } from "@/lib/rescore";
 import { getSettings, requireUserId } from "@/lib/session";
-import {
-  aiPrefsSchema,
-  apiKeySchema,
-  hoursSchema,
-  outreachSchema,
-  passwordSchema,
-  profileSchema,
-  providerEnum,
-  splitList,
-  type AiPrefsInput,
-  type HoursInput,
-  type OutreachInput,
-  type PasswordInput,
-  type ProfileInput,
-} from "@/lib/validation/settings";
+import { passwordSchema, regionSchema, splitList, type PasswordInput, type RegionInput } from "@/lib/validation/settings";
 
 export type ActionResult = { ok: true; message?: string } | { ok: false; error: string };
 
@@ -55,141 +38,14 @@ export async function changePassword(input: PasswordInput): Promise<ActionResult
   return { ok: true, message: "Password changed" };
 }
 
-export async function saveProfile(input: ProfileInput): Promise<ActionResult> {
+export async function saveRegion(input: RegionInput): Promise<ActionResult> {
   const userId = await requireUserId();
-  const parsed = profileSchema.safeParse(input);
-  if (!parsed.success) return firstIssue(parsed.error);
-  const d = parsed.data;
-  await getSettings(userId);
-  await prisma.settings.update({
-    where: { userId },
-    data: {
-      myName: d.myName || null,
-      businessName: d.businessName || null,
-      signature: d.signature || null,
-      services: d.services || null,
-      portfolioLinks: splitList(d.portfolioLinks, /\n/),
-      pastResults: d.pastResults || null,
-      bookingLink: d.bookingLink || null,
-      preferredNiches: splitList(d.preferredNiches, /,/),
-      offeredServices: d.offeredServices,
-    },
-  });
-  // Offered services and niches change every lead's score.
-  rescoreLeads({ userId }).catch((err) => console.error("[rescore]", err));
-  revalidatePath("/settings", "layout");
-  return { ok: true, message: "Profile saved" };
-}
-
-export async function saveOutreach(input: OutreachInput): Promise<ActionResult> {
-  const userId = await requireUserId();
-  const parsed = outreachSchema.safeParse(input);
+  const parsed = regionSchema.safeParse(input);
   if (!parsed.success) return firstIssue(parsed.error);
   await getSettings(userId);
   await prisma.settings.update({ where: { userId }, data: parsed.data });
-  revalidatePath("/settings", "layout");
-  return { ok: true, message: "Outreach settings saved" };
-}
-
-export async function saveHours(input: HoursInput): Promise<ActionResult> {
-  const userId = await requireUserId();
-  const parsed = hoursSchema.safeParse(input);
-  if (!parsed.success) return firstIssue(parsed.error);
-  const { quietStart, quietEnd, ...rest } = parsed.data;
-  await getSettings(userId);
-  await prisma.settings.update({
-    where: { userId },
-    data: { ...rest, quietStart: quietStart || null, quietEnd: quietEnd || null },
-  });
-  revalidatePath("/settings", "layout");
-  return { ok: true, message: "Working hours saved" };
-}
-
-// ───────────── AI providers ─────────────
-
-/** Saves (or replaces) a provider key. The key is tested first so typos are caught immediately. */
-export async function saveApiKey(input: { provider: AiProvider; apiKey: string }): Promise<ActionResult> {
-  const userId = await requireUserId();
-  const parsed = apiKeySchema.safeParse(input);
-  if (!parsed.success) return firstIssue(parsed.error);
-  const { provider, apiKey } = parsed.data;
-
-  const test = await testProviderKey(provider, apiKey);
-  const data = {
-    ciphertext: encryptSecret(apiKey),
-    last4: apiKey.slice(-4),
-    lastTestedAt: new Date(),
-    lastTestOk: test.ok,
-    lastTestMsg: test.message,
-  };
-  await prisma.apiKey.upsert({
-    where: { userId_provider: { userId, provider } },
-    update: data,
-    create: { userId, provider, ...data },
-  });
-  revalidatePath("/settings/ai");
-  return test.ok
-    ? { ok: true, message: `${PROVIDERS[provider].label} key saved and verified.` }
-    : { ok: false, error: `Key saved, but the test failed: ${test.message}` };
-}
-
-export async function deleteApiKey(provider: AiProvider): Promise<ActionResult> {
-  const userId = await requireUserId();
-  if (!providerEnum.safeParse(provider).success) return { ok: false, error: "Unknown provider" };
-  await prisma.apiKey.deleteMany({ where: { userId, provider } });
-  revalidatePath("/settings/ai");
-  return { ok: true, message: "Key removed" };
-}
-
-export async function testApiKey(
-  provider: AiProvider,
-): Promise<{ ok: boolean; message: string; models: string[] }> {
-  const userId = await requireUserId();
-  if (!providerEnum.safeParse(provider).success) return { ok: false, message: "Unknown provider", models: [] };
-  const row = await prisma.apiKey.findUnique({ where: { userId_provider: { userId, provider } } });
-  if (!row) return { ok: false, message: "No key saved yet.", models: [] };
-
-  let key: string;
-  try {
-    key = decryptSecret(row.ciphertext);
-  } catch {
-    return { ok: false, message: "Saved key can't be decrypted (ENCRYPTION_KEY changed?). Please re-enter it.", models: [] };
-  }
-  const result = await testProviderKey(provider, key);
-  await prisma.apiKey.update({
-    where: { id: row.id },
-    data: { lastTestedAt: new Date(), lastTestOk: result.ok, lastTestMsg: result.message },
-  });
-  revalidatePath("/settings/ai");
-  return result;
-}
-
-export async function saveAiPrefs(input: AiPrefsInput): Promise<ActionResult> {
-  const userId = await requireUserId();
-  const parsed = aiPrefsSchema.safeParse(input);
-  if (!parsed.success) return firstIssue(parsed.error);
-  const { defaultProvider, defaultModels, agentOverrides, monthlyBudgetUsd, budgetHardStop } = parsed.data;
-
-  // Keep only known agents with an actual override.
-  const overrides = Object.fromEntries(
-    Object.entries(agentOverrides).filter(
-      ([agent, o]) => (AGENT_NAMES as readonly string[]).includes(agent) && (o.provider || o.model),
-    ),
-  );
-
-  await getSettings(userId);
-  await prisma.settings.update({
-    where: { userId },
-    data: {
-      defaultProvider,
-      defaultModels,
-      agentOverrides: overrides,
-      monthlyBudgetUsd: monthlyBudgetUsd === "" ? null : monthlyBudgetUsd,
-      budgetHardStop,
-    },
-  });
-  revalidatePath("/settings/ai");
-  return { ok: true, message: "AI preferences saved" };
+  revalidatePath("/", "layout");
+  return { ok: true, message: "Region saved" };
 }
 
 // ───────────── Pipeline stages ─────────────

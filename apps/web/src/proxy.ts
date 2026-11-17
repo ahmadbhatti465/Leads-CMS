@@ -4,5 +4,5 @@ export { auth as proxy } from "@/auth";
 
 export const config = {
   // Skip Next internals, static files, the Auth.js API, and token-authenticated integration endpoints.
-  matcher: ["/((?!api/auth|api/internal|api/integrations|_next/static|_next/image|favicon.ico|sw.js|icon.svg|manifest.webmanifest|icons/).*)"],
+  matcher: ["/((?!api/auth|api/internal|_next/static|_next/image|favicon.ico|icon.svg|manifest.webmanifest|icons/).*)"],
 };

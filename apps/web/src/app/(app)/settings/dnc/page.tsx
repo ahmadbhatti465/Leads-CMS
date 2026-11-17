@@ -1,6 +1,6 @@
 import type { Metadata } from "next";
 import { prisma } from "@leadflow/db";
-import { doNotContactMatches } from "@/lib/sequences/engine";
+import { doNotContactMatches } from "@/lib/dnc";
 import { getSettings, requireUserId } from "@/lib/session";
 import { formatDate } from "@/lib/time";
 import { DncManager } from "./dnc-manager";

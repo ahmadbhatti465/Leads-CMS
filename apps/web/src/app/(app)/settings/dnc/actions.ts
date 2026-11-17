@@ -33,10 +33,16 @@ export async function addDoNotContact(input: { values: string; reason?: string }
   const entries = raw.map((r) => parseEntry(r, defaultCountry));
   const valid = entries.filter(Boolean) as NonNullable<(typeof entries)[number]>[];
   if (!valid.length) return fail("Couldn't recognise an email, domain or phone number.");
-  const { count } = await prisma.doNotContact.createMany({
-    data: valid.map((e) => ({ userId, ...e, reason: parsed.data.reason || null })),
-    skipDuplicates: true,
-  });
+  // No skipDuplicates on MongoDB: drop repeats in the input and entries that are already listed.
+  const listed = new Set(
+    (await prisma.doNotContact.findMany({ where: { userId, value: { in: valid.map((e) => e.value) } }, select: { kind: true, value: true } })).map(
+      (e) => `${e.kind}:${e.value}`,
+    ),
+  );
+  const fresh = [...new Map(valid.map((e) => [`${e.kind}:${e.value}`, e])).entries()].filter(([k]) => !listed.has(k)).map(([, e]) => e);
+  const { count } = fresh.length
+    ? await prisma.doNotContact.createMany({ data: fresh.map((e) => ({ userId, ...e, reason: parsed.data.reason || null })) })
+    : { count: 0 };
   revalidatePath("/settings/dnc");
   const invalid = raw.length - valid.length;
   return { ok: true, message: `Added ${count}${count < valid.length ? ` (${valid.length - count} already listed)` : ""}${invalid ? ` · ${invalid} not recognised` : ""}` };

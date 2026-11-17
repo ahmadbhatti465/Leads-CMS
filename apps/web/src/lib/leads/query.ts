@@ -2,7 +2,7 @@ import { z } from "zod";
 import type { Prisma } from "@leadflow/db";
 import { startOfDayInTz } from "@/lib/time";
 
-export const SORTABLE = ["name", "company", "score", "createdAt", "lastContactedAt", "nextFollowUpAt", "niche", "country"] as const;
+export const SORTABLE = ["name", "company", "createdAt", "lastContactedAt", "nextFollowUpAt", "niche", "country"] as const;
 
 const one = z.preprocess((v) => (Array.isArray(v) ? v[0] : v), z.string().trim().optional());
 
@@ -12,8 +12,6 @@ export const leadFiltersSchema = z.object({
   tag: one,
   niche: one,
   country: one,
-  need: one,
-  minScore: z.preprocess((v) => (Array.isArray(v) ? v[0] : v), z.coerce.number().int().min(0).max(100).optional()).catch(undefined),
   contacted: z.preprocess((v) => (Array.isArray(v) ? v[0] : v), z.enum(["7d", "30d", "never", "stale"]).optional()).catch(undefined),
   followUp: z.preprocess((v) => (Array.isArray(v) ? v[0] : v), z.enum(["overdue", "today", "week", "none"]).optional()).catch(undefined),
   sort: z.preprocess((v) => (Array.isArray(v) ? v[0] : v), z.enum(SORTABLE).optional()).catch(undefined),
@@ -56,8 +54,6 @@ export function buildLeadWhere(
   if (f.tag) and.push({ tags: { some: { tagId: f.tag } } });
   if (f.niche) and.push({ niche: { equals: f.niche, mode: "insensitive" } });
   if (f.country) and.push({ country: { equals: f.country, mode: "insensitive" } });
-  if (f.need) and.push({ needs: { has: f.need } });
-  if (f.minScore !== undefined) and.push({ score: { gte: f.minScore } });
 
   if (f.contacted === "7d") and.push({ lastContactedAt: { gte: new Date(now.getTime() - 7 * DAY) } });
   if (f.contacted === "30d") and.push({ lastContactedAt: { gte: new Date(now.getTime() - 30 * DAY) } });
@@ -77,9 +73,6 @@ export function buildLeadWhere(
 export function buildLeadOrderBy(f: LeadFilters): Prisma.LeadOrderByWithRelationInput[] {
   const field = f.sort ?? "createdAt";
   const dir = f.dir ?? (field === "name" || field === "company" ? "asc" : "desc");
-  const nullable = ["company", "lastContactedAt", "nextFollowUpAt", "niche", "country"].includes(field);
-  return [
-    nullable ? { [field]: { sort: dir, nulls: "last" } } : { [field]: dir },
-    { id: "asc" },
-  ] as Prisma.LeadOrderByWithRelationInput[];
+  // MongoDB sorts empty values first when ascending (Prisma can't set "nulls last" there).
+  return [{ [field]: dir }, { id: "asc" }] as Prisma.LeadOrderByWithRelationInput[];
 }

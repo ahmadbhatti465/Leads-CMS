@@ -20,7 +20,7 @@ import { SortableContext, sortableKeyboardCoordinates, useSortable, verticalList
 import { CSS } from "@dnd-kit/utilities";
 import { CalendarClock } from "lucide-react";
 import { toast } from "sonner";
-import { ScoreBadge, TagPill } from "@/components/leads/badges";
+import { TagPill } from "@/components/leads/badges";
 import { formatDate } from "@/lib/time";
 import { cn } from "@/lib/utils";
 import { moveLead } from "../leads/actions";
@@ -30,7 +30,6 @@ export type BoardLead = {
   stageId: string;
   name: string;
   subtitle: string;
-  score: number;
   stageOrder: number;
   nextFollowUpAt: string | null;
   dealValue: number | null;
@@ -48,12 +47,9 @@ function LeadCard({ lead, timezone, overlay = false }: { lead: BoardLead; timezo
         overlay && "rotate-2 cursor-grabbing shadow-lg ring-2 ring-primary/30",
       )}
     >
-      <div className="flex items-start justify-between gap-2">
-        <Link href={`/leads/${lead.id}`} className="font-medium hover:underline" onPointerDown={(e) => e.stopPropagation()}>
-          {lead.name}
-        </Link>
-        <ScoreBadge score={lead.score} />
-      </div>
+      <Link href={`/leads/${lead.id}`} className="font-medium hover:underline" onPointerDown={(e) => e.stopPropagation()}>
+        {lead.name}
+      </Link>
       {lead.subtitle && <p className="mt-0.5 truncate text-xs text-muted-foreground">{lead.subtitle}</p>}
       {(lead.tags.length > 0 || lead.nextFollowUpAt || lead.dealValue) && (
         <div className="mt-2 flex flex-wrap items-center gap-1">
