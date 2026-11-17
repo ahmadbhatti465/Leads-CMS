@@ -364,6 +364,16 @@ services and can pay. Done in this order:
 
 ## Current status (2026-11-18)
 
+**Project audit (18 Nov, latest):** fixed: (1) Server Actions now check every id argument is a plain
+string (`src/lib/ids.ts`) — before, an operator object like `{ $ne: null }` passed to `deleteTag`
+removed tag links of every account, and similar ids reached other queries; (2) lead custom values are
+limited to the user's defined custom-field keys (manual form and import), so keys with `$`/`.` can't
+reach MongoDB; (3) an invalid meeting time returns a message instead of throwing; (4) the login
+`callbackUrl` rejects backslashes (`/\evil.com`); (5) the lead page links the website only if it's
+http(s); (6) `proxy.ts` no longer exempts the unused `api/internal` path; (7) `next dev` crashed on
+`/leads/[id]` under Node 26 on Windows ("Jest worker encountered 2 child process exceptions") —
+`experimental.workerThreads` is on in dev. Checks: typecheck, lint, 33 Vitest.
+
 **Native MongoDB driver (18 Nov, later):** see Phase 17. The app runs on the plain MongoDB service at
 `mongodb://127.0.0.1:27017/leadflow` — no Prisma, no replica set, no extra database process.
 `.mongo-data/` (the old :27018 copy) can be deleted once you're happy with the move. Work is on branch

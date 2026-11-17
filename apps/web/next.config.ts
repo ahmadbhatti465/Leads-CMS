@@ -33,6 +33,10 @@ const nextConfig: NextConfig = {
     // The dev MCP server writes .next/dev/logs on every request; with the monorepo-wide
     // Turbopack root that write triggers a rebuild → browser reload → request → write loop.
     mcpServer: false,
+    // On dynamic routes (/leads/[id]) the dev server forks a static-paths worker. Under Node 26
+    // on Windows that forked child dies at startup ("AssignProcessToJobObject: (50)") and the page
+    // shows "Jest worker encountered 2 child process exceptions". A worker thread doesn't fork.
+    workerThreads: dev,
   },
   turbopack: {
     root: repoRoot,

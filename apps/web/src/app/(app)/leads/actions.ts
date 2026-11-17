@@ -13,10 +13,11 @@ import {
   leadDataFromForm,
   syncSocials,
 } from "@/lib/leads/service";
+import { idSchema, isId, pickCustomValues } from "@/lib/ids";
 import { getSettings, requireUserId } from "@/lib/session";
 import { zonedToUtc } from "@/lib/time";
 
-const ids = z.array(z.string().min(1)).min(1).max(5000);
+const ids = z.array(idSchema).min(1).max(5000);
 
 function revalidateLeads(leadId?: string) {
   revalidatePath("/leads");
@@ -28,11 +29,15 @@ function revalidateLeads(leadId?: string) {
 
 export async function saveLead(id: string | null, input: LeadFormInput): Promise<ActionResult<{ id: string }>> {
   const userId = await requireUserId();
+  if (id !== null && !isId(id)) return fail("Lead not found");
   const parsed = leadFormSchema.safeParse(input);
   if (!parsed.success) return firstIssue(parsed.error);
   const settings = await getSettings(userId);
   const { data, socials, errors } = leadDataFromForm(parsed.data, settings.defaultCountry);
   if (Object.keys(errors).length) return fail(Object.values(errors)[0], errors);
+  // Only values of defined custom fields are stored (keys become MongoDB field names).
+  const fieldKeys = (await col.customFields().find({ userId }, { projection: { key: 1 } }).toArray()).map((f) => f.key);
+  data.customValues = pickCustomValues(data.customValues, fieldKeys);
 
   const stageId = parsed.data.stageId || null;
   if (stageId && !(await col.stages().findOne({ _id: stageId, userId }))) return fail("Unknown stage");
@@ -40,7 +45,7 @@ export async function saveLead(id: string | null, input: LeadFormInput): Promise
 
   let leadId: string;
   if (id) {
-    await assertLeadOwner(userId, id);
+    if (!(await col.leads().findOne({ _id: id, userId, deletedAt: null }, { projection: { _id: 1 } }))) return fail("Lead not found");
     await col.leads().updateOne({ _id: id, userId }, { $set: { ...data, nextFollowUpAt, updatedAt: new Date() } });
     await changeStage(userId, id, stageId);
     await syncSocials(id, socials);
@@ -71,6 +76,7 @@ export async function deleteLeads(leadIds: string[]): Promise<ActionResult> {
 
 export async function restoreLead(leadId: string): Promise<ActionResult> {
   const userId = await requireUserId();
+  if (!isId(leadId)) return fail("Lead not found");
   await col.leads().updateOne({ _id: leadId, userId }, { $set: { deletedAt: null, updatedAt: new Date() } });
   revalidateLeads(leadId);
   return { ok: true, message: "Lead restored" };
@@ -82,7 +88,7 @@ export async function bulkSetStage(leadIds: string[], stageId: string): Promise<
   const userId = await requireUserId();
   const parsed = ids.safeParse(leadIds);
   if (!parsed.success) return fail("Nothing selected");
-  if (typeof stageId !== "string") return fail("Unknown stage");
+  if (typeof stageId !== "string" || (stageId && !isId(stageId))) return fail("Unknown stage");
   let moved = 0;
   if (stageId && !(await col.stages().findOne({ _id: stageId, userId }))) return fail("Unknown stage");
   for (const id of parsed.data) {
@@ -97,7 +103,7 @@ const orderArg = z.number().finite().nullable();
 
 export async function moveLead(leadId: string, stageId: string, prevOrder: number | null, nextOrder: number | null): Promise<ActionResult> {
   const userId = await requireUserId();
-  if (typeof leadId !== "string" || typeof stageId !== "string" || !orderArg.safeParse(prevOrder).success || !orderArg.safeParse(nextOrder).success) {
+  if (!isId(leadId) || !isId(stageId) || !orderArg.safeParse(prevOrder).success || !orderArg.safeParse(nextOrder).success) {
     return fail("Invalid move");
   }
   await assertLeadOwner(userId, leadId);
@@ -148,7 +154,7 @@ export async function bulkTag(leadIds: string[], tagId: string, mode: "add" | "r
   const userId = await requireUserId();
   const parsed = ids.safeParse(leadIds);
   if (!parsed.success) return fail("Nothing selected");
-  if (typeof tagId !== "string" || (mode !== "add" && mode !== "remove")) return fail("Unknown tag");
+  if (!isId(tagId) || (mode !== "add" && mode !== "remove")) return fail("Unknown tag");
   const tag = await col.tags().findOne({ _id: tagId, userId });
   if (!tag) return fail("Unknown tag");
   const owned = (await col.leads().find({ _id: { $in: parsed.data }, userId }, { projection: { _id: 1 } }).toArray()).map((l) => l._id);
@@ -160,8 +166,8 @@ export async function bulkTag(leadIds: string[], tagId: string, mode: "add" | "r
 
 export async function setLeadTags(leadId: string, tagIds: string[]): Promise<ActionResult> {
   const userId = await requireUserId();
-  const parsedTags = z.array(z.string().max(100)).max(500).safeParse(tagIds);
-  if (!parsedTags.success) return fail("Invalid tags");
+  const parsedTags = z.array(idSchema).max(500).safeParse(tagIds);
+  if (!isId(leadId) || !parsedTags.success) return fail("Invalid tags");
   tagIds = parsedTags.data;
   await assertLeadOwner(userId, leadId);
   const valid = (await col.tags().find({ userId, _id: { $in: tagIds } }, { projection: { _id: 1 } }).toArray()).map((t) => t._id);
@@ -200,11 +206,11 @@ export async function logInteraction(input: LogInteractionInput): Promise<Action
   if (v.kind === "email_sent" && !v.body && !v.subject) return fail("Paste the email you sent");
   if (v.kind === "loom" && !v.url) return fail("Add the Loom link");
   if (v.kind === "meeting" && !v.meetingAt) return fail("Pick the meeting date and time");
+  const startsAt = v.kind === "meeting" ? zonedToUtc(v.meetingAt!, timezone) : null;
+  if (v.kind === "meeting" && !startsAt) return fail("Invalid meeting time");
 
   const result = await (async () => {
-    if (v.kind === "meeting") {
-      const startsAt = zonedToUtc(v.meetingAt!, timezone);
-      if (!startsAt) throw new Error("Invalid meeting time");
+    if (v.kind === "meeting" && startsAt) {
       await col.meetings().insertOne({ ...stamp(), leadId: v.leadId, startsAt, durationMin: 30, location: v.url || null, notes: v.body || null });
       const row = await addInteraction(v.leadId, {
         type: "MEETING",
@@ -250,6 +256,7 @@ export async function logInteraction(input: LogInteractionInput): Promise<Action
 
 export async function deleteInteraction(interactionId: string): Promise<ActionResult> {
   const userId = await requireUserId();
+  if (!isId(interactionId)) return fail("Not found");
   const row = await col.interactions().findOne({ _id: interactionId }, { projection: { leadId: 1 } });
   if (!row || !(await col.leads().findOne({ _id: row.leadId, userId }, { projection: { _id: 1 } }))) return fail("Not found");
   await col.interactions().deleteOne({ _id: interactionId });
@@ -259,6 +266,7 @@ export async function deleteInteraction(interactionId: string): Promise<ActionRe
 
 export async function setFollowUp(leadId: string, date: string | null): Promise<ActionResult> {
   const userId = await requireUserId();
+  if (!isId(leadId) || (date !== null && typeof date !== "string")) return fail("Invalid date");
   await assertLeadOwner(userId, leadId);
   const { timezone } = await getSettings(userId);
   const at = date ? zonedToUtc(date, timezone) : null;

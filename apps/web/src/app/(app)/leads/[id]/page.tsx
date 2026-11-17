@@ -220,10 +220,10 @@ export default async function LeadPage({ params, searchParams }: PageProps<"/lea
                   <CopyButton text={lead.phone} size="icon-sm" variant="ghost" label="Copy phone" toastLabel="Phone copied" />
                 </div>
               )}
-              {lead.website && (
+              {safeHref(lead.website) && (
                 <div className="flex items-center gap-2 text-sm">
                   <Globe className="size-4 shrink-0 text-muted-foreground" />
-                  <a href={lead.website} target="_blank" rel="noreferrer" className="min-w-0 flex-1 truncate hover:underline">
+                  <a href={safeHref(lead.website)!} target="_blank" rel="noreferrer" className="min-w-0 flex-1 truncate hover:underline">
                     {lead.websiteDomain ?? lead.website}
                   </a>
                   <ExternalLink className="size-3.5 text-muted-foreground" />

@@ -7,6 +7,7 @@ import { col, isDuplicateKey, stamp } from "@leadflow/db";
 import { AuthError } from "next-auth";
 import { signIn } from "@/auth";
 import { PublicError, publicMessage } from "@/lib/errors";
+import { idSchema, isId } from "@/lib/ids";
 import { getSettings, requireUserId } from "@/lib/session";
 import { passwordSchema, regionSchema, splitList, type PasswordInput, type RegionInput } from "@/lib/validation/settings";
 
@@ -57,7 +58,7 @@ const stagesSchema = z.object({
   stages: z
     .array(
       z.object({
-        id: z.string().optional(),
+        id: idSchema.optional(),
         name: z.string().trim().min(1, "Stage names can't be empty").max(40),
         color: z.string().regex(/^#[0-9a-f]{6}$/i, "Invalid color"),
         isWon: z.boolean(),
@@ -66,7 +67,7 @@ const stagesSchema = z.object({
     )
     .min(2, "Keep at least two stages")
     .max(20),
-  deletions: z.array(z.object({ id: z.string(), moveTo: z.string() })).max(20),
+  deletions: z.array(z.object({ id: idSchema, moveTo: z.string().max(64) })).max(20),
 });
 
 const slugify = (s: string) =>
@@ -150,6 +151,7 @@ const tagEditSchema = z.object({
 
 export async function saveTag(id: string | null, input: { name: string; color: string }): Promise<ActionResult> {
   const userId = await requireUserId();
+  if (id !== null && !isId(id)) return { ok: false, error: "Tag not found" };
   const parsed = tagEditSchema.safeParse(input);
   if (!parsed.success) return firstIssue(parsed.error);
   const clash = await col.tags().findOne({ userId, name: parsed.data.name, ...(id ? { _id: { $ne: id } } : {}) });
@@ -172,6 +174,7 @@ export async function saveTag(id: string | null, input: { name: string; color: s
 
 export async function deleteTag(id: string): Promise<ActionResult> {
   const userId = await requireUserId();
+  if (!isId(id)) return { ok: false, error: "Tag not found" };
   const { deletedCount } = await col.tags().deleteOne({ _id: id, userId });
   if (deletedCount) await col.leadTags().deleteMany({ tagId: id });
   revalidatePath("/settings/tags");
@@ -189,6 +192,7 @@ const customFieldSchema = z.object({
 
 export async function saveCustomField(id: string | null, input: z.input<typeof customFieldSchema>): Promise<ActionResult> {
   const userId = await requireUserId();
+  if (id !== null && !isId(id)) return { ok: false, error: "Field not found" };
   const parsed = customFieldSchema.safeParse(input);
   if (!parsed.success) return firstIssue(parsed.error);
   const { label, type } = parsed.data;
@@ -211,6 +215,7 @@ export async function saveCustomField(id: string | null, input: z.input<typeof c
 
 export async function deleteCustomField(id: string): Promise<ActionResult> {
   const userId = await requireUserId();
+  if (!isId(id)) return { ok: false, error: "Field not found" };
   // Values stay in each lead's customValues JSON, so re-creating the field restores them.
   await col.customFields().deleteOne({ _id: id, userId });
   revalidatePath("/settings/fields");

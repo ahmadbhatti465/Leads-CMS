@@ -72,6 +72,8 @@ a non-TTY shell).
 - One-off TS scripts in `apps/web` must be `.mts` and run with
   `node ../../scripts/with-env.mjs --import tsx --conditions=react-server <file>.mts`.
 - Keep `experimental.mcpServer: false` in `next.config.ts` (otherwise endless dev reloads).
+- Keep `experimental.workerThreads: dev` in `next.config.ts`: on Node 26 the forked static-paths worker
+  crashes on dynamic routes ("Jest worker encountered 2 child process exceptions").
 - npm 11 blocks install scripts: approve new native deps with `npm install-scripts approve <pkg>`
   (recorded in root `package.json` `allowScripts`).
 - shadcn CLI can't reach ui.shadcn.com here — write components by hand in `components/ui`.

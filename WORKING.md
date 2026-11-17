@@ -127,6 +127,9 @@ out — and then signs the current browser in again with the new password. `/log
 - `src/proxy.ts` redirects signed-out visitors to `/login` (a fast first check).
 - Every page and server action calls `requireUserId()`, and every database query is filtered by
   `userId` — a lead can only be touched by its owner.
+- Server Actions are public endpoints that accept any JSON-like value, so every id argument is checked
+  to be a plain string (`isId` / `idSchema` in `src/lib/ids.ts`) before it reaches a query — an object
+  would act as a MongoDB operator. Custom values are kept only for the user's defined custom fields.
 - Server Actions get Next.js's built-in CSRF protection (Origin must match Host). API route
   handlers that change data use the same check (`src/lib/http.ts`).
 - Links that come from outside data (imports, pasted text) are rendered only if they are `http(s)`

@@ -8,6 +8,7 @@ import { mergeLead, type ExistingLead, type LeadDraft } from "@/lib/leads/import
 import { domainOf, firstNameOf, normalizeCountry, normalizeEmail, normalizePhone, normalizeUrl } from "@/lib/leads/normalize";
 import { addInteraction, addMissingSocials } from "@/lib/leads/service";
 import { publicMessage } from "@/lib/errors";
+import { idSchema, isId, pickCustomValues } from "@/lib/ids";
 import { getSettings, requireUserId } from "@/lib/session";
 
 /** Looks up existing leads that share any email, phone or website domain with the file. */
@@ -60,16 +61,16 @@ const draftSchema = z.object({
 });
 
 const chunkSchema = z.object({
-  jobId: z.string().min(1),
-  stageId: z.string().nullable(),
-  tagIds: z.array(z.string()).max(20),
+  jobId: idSchema,
+  stageId: idSchema.nullable(),
+  tagIds: z.array(idSchema).max(20),
   items: z
     .array(
       z.object({
         row: z.number().int(),
         draft: draftSchema,
         action: z.enum(["create", "merge", "skip"]),
-        mergeInto: z.string().nullable(),
+        mergeInto: idSchema.nullable(),
       }),
     )
     .max(500),
@@ -148,6 +149,8 @@ export async function importChunk(
   const job = await col.importJobs().findOne({ _id: jobId, userId, status: "RUNNING" });
   if (!job) return fail("Import job not found or already finished");
   const settings = await getSettings(userId);
+  // Only values of defined custom fields are stored (keys become MongoDB field names).
+  const fieldKeys = (await col.customFields().find({ userId }, { projection: { key: 1 } }).toArray()).map((f) => f.key);
 
   const [stage, tags, newStage] = await Promise.all([
     stageId ? col.stages().findOne({ _id: stageId, userId }) : null,
@@ -168,6 +171,7 @@ export async function importChunk(
       continue;
     }
     const draft = sanitizeDraft(item.draft, settings.defaultCountry);
+    draft.custom = pickCustomValues(draft.custom, fieldKeys);
     try {
       if (item.action === "merge" && item.mergeInto) {
         const existing = await col.leads().findOne({ _id: item.mergeInto, userId, deletedAt: null });
@@ -203,6 +207,7 @@ export async function importChunk(
 
 export async function finishImport(jobId: string, errors: { row: number; error: string }[]): Promise<ActionResult> {
   const userId = await requireUserId();
+  if (!isId(jobId)) return fail("Import job not found");
   const list = z.array(z.object({ row: z.number(), error: z.string().max(500) })).max(50_000).parse(errors);
   await col
     .importJobs()
@@ -234,6 +239,7 @@ export async function savePreset(name: string, mapping: Record<string, string>):
 
 export async function deletePreset(id: string): Promise<ActionResult> {
   const userId = await requireUserId();
+  if (!isId(id)) return fail("Preset not found");
   await col.importPresets().deleteOne({ _id: id, userId });
   return { ok: true, message: "Preset deleted" };
 }

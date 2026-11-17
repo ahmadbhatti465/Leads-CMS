@@ -21,8 +21,8 @@ function setupTokenMatches(value: FormDataEntryValue | null) {
 
 function safeRedirect(target: FormDataEntryValue | null) {
   const value = typeof target === "string" ? target : "/";
-  // Only allow same-site relative paths.
-  return value.startsWith("/") && !value.startsWith("//") ? value : "/";
+  // Only allow same-site relative paths. Browsers read "/\evil.com" like "//evil.com", so no backslashes.
+  return value.startsWith("/") && !value.startsWith("//") && !value.includes("\\") ? value : "/";
 }
 
 export async function login(_prev: FormState, formData: FormData): Promise<FormState> {

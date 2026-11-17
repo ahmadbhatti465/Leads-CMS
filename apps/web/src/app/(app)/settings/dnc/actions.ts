@@ -4,6 +4,7 @@ import { revalidatePath } from "next/cache";
 import { z } from "zod";
 import { col, stamp } from "@leadflow/db";
 import { fail, type ActionResult } from "@/lib/action-result";
+import { isId } from "@/lib/ids";
 import { domainOf, normalizeEmail, normalizePhone } from "@/lib/leads/normalize";
 import { getSettings, requireUserId } from "@/lib/session";
 
@@ -50,6 +51,7 @@ export async function addDoNotContact(input: { values: string; reason?: string }
 
 export async function removeDoNotContact(id: string): Promise<ActionResult> {
   const userId = await requireUserId();
+  if (!isId(id)) return fail("Entry not found");
   await col.doNotContact().deleteOne({ _id: id, userId });
   revalidatePath("/settings/dnc");
   return { ok: true, message: "Removed" };
