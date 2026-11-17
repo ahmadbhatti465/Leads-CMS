@@ -2,7 +2,7 @@ import type { Metadata } from "next";
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { CalendarClock, ExternalLink, Globe, Mail, MessageCircle, Pencil, Phone } from "lucide-react";
-import { prisma } from "@leadflow/db";
+import { col, withId } from "@leadflow/db";
 import { CopyButton } from "@/components/copy-button";
 import { DeleteLeadButton, FollowUpEditor, StageSelect, TagEditor } from "@/components/leads/profile-controls";
 import { QuickLogBar } from "@/components/leads/quick-log";
@@ -20,7 +20,7 @@ const LEAD_TABS = ["overview", "timeline"];
 export async function generateMetadata({ params }: PageProps<"/leads/[id]">): Promise<Metadata> {
   const { id } = await params;
   const userId = await getUserId();
-  const lead = userId ? await prisma.lead.findFirst({ where: { id, userId }, select: { name: true } }) : null;
+  const lead = userId ? await col.leads().findOne({ _id: id, userId }, { projection: { name: 1 } }) : null;
   return { title: lead?.name ?? "Lead" };
 }
 
@@ -41,23 +41,31 @@ export default async function LeadPage({ params, searchParams }: PageProps<"/lea
   const settings = await getSettings(userId);
   const tz = settings.timezone;
 
-  const lead = await prisma.lead.findFirst({
-    where: { id, userId, deletedAt: null },
-    include: {
-      stage: true,
-      socials: { orderBy: { platform: "asc" } },
-      tags: { include: { tag: true } },
-      interactions: { orderBy: { occurredAt: "desc" }, take: 300 },
-      meetings: { where: { startsAt: { gte: daysFromNow(-1) } }, orderBy: { startsAt: "asc" } },
-    },
-  });
-  if (!lead) notFound();
+  const doc = await col.leads().findOne({ _id: id, userId, deletedAt: null });
+  if (!doc) notFound();
 
-  const [stages, allTags, customFields] = await Promise.all([
-    prisma.pipelineStage.findMany({ where: { userId }, orderBy: { order: "asc" }, select: { id: true, name: true, color: true } }),
-    prisma.tag.findMany({ where: { userId }, orderBy: { name: "asc" }, select: { id: true, name: true, color: true } }),
-    prisma.customField.findMany({ where: { userId }, orderBy: { label: "asc" } }),
+  const [socials, links, interactions, meetings, stageDocs, tagDocs, customFields] = await Promise.all([
+    col.socials().find({ leadId: id }).sort({ platform: 1 }).toArray(),
+    col.leadTags().find({ leadId: id }).toArray(),
+    col.interactions().find({ leadId: id }).sort({ occurredAt: -1 }).limit(300).toArray(),
+    col.meetings().find({ leadId: id, startsAt: { $gte: daysFromNow(-1) } }).sort({ startsAt: 1 }).toArray(),
+    col.stages().find({ userId }).sort({ order: 1 }).toArray(),
+    col.tags().find({ userId }).sort({ name: 1 }).toArray(),
+    col.customFields().find({ userId }).sort({ label: 1 }).toArray(),
   ]);
+  const stages = stageDocs.map((s) => ({ id: s._id, name: s.name, color: s.color }));
+  const allTags = tagDocs.map((t) => ({ id: t._id, name: t.name, color: t.color }));
+  const lead = {
+    ...withId(doc),
+    stage: stages.find((s) => s.id === doc.stageId) ?? null,
+    socials: socials.map(withId),
+    tags: links.flatMap((l) => {
+      const tag = allTags.find((t) => t.id === l.tagId);
+      return tag ? [{ tagId: l.tagId, tag }] : [];
+    }),
+    interactions: interactions.map(withId),
+    meetings: meetings.map(withId),
+  };
 
   const timeline: TimelineItem[] = lead.interactions.map((i) => ({
     id: i.id,

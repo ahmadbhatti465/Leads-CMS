@@ -1,7 +1,7 @@
 import "server-only";
 import { cache } from "react";
 import { redirect } from "next/navigation";
-import { prisma } from "@leadflow/db";
+import { col } from "@leadflow/db";
 import { auth } from "@/auth";
 import { loadSettings } from "@/lib/settings";
 
@@ -13,9 +13,9 @@ export const getUserId = cache(async (): Promise<string | null> => {
   const session = await auth();
   const id = session?.user?.id;
   if (!id) return null;
-  const user = await prisma.user.findUnique({ where: { id }, select: { id: true, sessionVersion: true } });
-  if (!user || user.sessionVersion !== (session.sessionVersion ?? 0)) return null;
-  return user.id;
+  const user = await col.users().findOne({ _id: id }, { projection: { sessionVersion: 1 } });
+  if (!user || (user.sessionVersion ?? 0) !== (session.sessionVersion ?? 0)) return null;
+  return user._id;
 });
 
 /** Returns the signed-in user's id, or redirects to /login. Use in pages and server actions. */

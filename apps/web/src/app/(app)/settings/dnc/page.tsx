@@ -1,5 +1,5 @@
 import type { Metadata } from "next";
-import { prisma } from "@leadflow/db";
+import { col } from "@leadflow/db";
 import { doNotContactMatches } from "@/lib/dnc";
 import { getSettings, requireUserId } from "@/lib/session";
 import { formatDate } from "@/lib/time";
@@ -11,8 +11,12 @@ export default async function DncPage() {
   const userId = await requireUserId();
   const [settings, entries, leads] = await Promise.all([
     getSettings(userId),
-    prisma.doNotContact.findMany({ where: { userId }, orderBy: { createdAt: "desc" } }),
-    prisma.lead.findMany({ where: { userId, deletedAt: null }, select: { id: true, name: true, email: true, phone: true, websiteDomain: true } }),
+    col.doNotContact().find({ userId }).sort({ createdAt: -1 }).toArray().then((l) => l.map(({ _id, ...e }) => ({ id: _id, ...e }))),
+    col
+      .leads()
+      .find({ userId, deletedAt: null }, { projection: { name: 1, email: 1, phone: 1, websiteDomain: 1 } })
+      .toArray()
+      .then((l) => l.map(({ _id, ...lead }) => ({ id: _id, ...lead }))),
   ]);
   const matched = await doNotContactMatches(userId, leads);
   return (

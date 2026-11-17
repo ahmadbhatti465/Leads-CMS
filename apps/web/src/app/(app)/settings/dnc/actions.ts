@@ -2,7 +2,7 @@
 
 import { revalidatePath } from "next/cache";
 import { z } from "zod";
-import { prisma } from "@leadflow/db";
+import { col, stamp } from "@leadflow/db";
 import { fail, type ActionResult } from "@/lib/action-result";
 import { domainOf, normalizeEmail, normalizePhone } from "@/lib/leads/normalize";
 import { getSettings, requireUserId } from "@/lib/session";
@@ -33,16 +33,16 @@ export async function addDoNotContact(input: { values: string; reason?: string }
   const entries = raw.map((r) => parseEntry(r, defaultCountry));
   const valid = entries.filter(Boolean) as NonNullable<(typeof entries)[number]>[];
   if (!valid.length) return fail("Couldn't recognise an email, domain or phone number.");
-  // No skipDuplicates on MongoDB: drop repeats in the input and entries that are already listed.
+  // Drop repeats in the input and entries that are already listed.
   const listed = new Set(
-    (await prisma.doNotContact.findMany({ where: { userId, value: { in: valid.map((e) => e.value) } }, select: { kind: true, value: true } })).map(
+    (await col.doNotContact().find({ userId, value: { $in: valid.map((e) => e.value) } }, { projection: { kind: 1, value: 1 } }).toArray()).map(
       (e) => `${e.kind}:${e.value}`,
     ),
   );
   const fresh = [...new Map(valid.map((e) => [`${e.kind}:${e.value}`, e])).entries()].filter(([k]) => !listed.has(k)).map(([, e]) => e);
-  const { count } = fresh.length
-    ? await prisma.doNotContact.createMany({ data: fresh.map((e) => ({ userId, ...e, reason: parsed.data.reason || null })) })
-    : { count: 0 };
+  const count = fresh.length
+    ? (await col.doNotContact().insertMany(fresh.map((e) => ({ ...stamp(), userId, ...e, reason: parsed.data.reason || null })))).insertedCount
+    : 0;
   revalidatePath("/settings/dnc");
   const invalid = raw.length - valid.length;
   return { ok: true, message: `Added ${count}${count < valid.length ? ` (${valid.length - count} already listed)` : ""}${invalid ? ` · ${invalid} not recognised` : ""}` };
@@ -50,7 +50,7 @@ export async function addDoNotContact(input: { values: string; reason?: string }
 
 export async function removeDoNotContact(id: string): Promise<ActionResult> {
   const userId = await requireUserId();
-  await prisma.doNotContact.deleteMany({ where: { id, userId } });
+  await col.doNotContact().deleteOne({ _id: id, userId });
   revalidatePath("/settings/dnc");
   return { ok: true, message: "Removed" };
 }

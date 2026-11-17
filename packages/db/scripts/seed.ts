@@ -4,15 +4,10 @@
  *
  * All sample businesses are fictional and use the reserved `.example` TLD so nothing
  * here can accidentally point at a real company.
+ * Run with `npm run db:seed` (loads the root .env).
  */
-import path from "node:path";
-import { config as loadEnv } from "dotenv";
 import bcrypt from "bcryptjs";
-
-loadEnv({ path: path.resolve(import.meta.dirname, "../../../.env"), quiet: true });
-
-const { prisma, DEFAULT_STAGES } = await import("../src/index");
-type SocialPlatform = import("../src/index").SocialPlatform;
+import { closeDb, col, DEFAULT_STAGES, ensureIndexes, newInteraction, newLead, stamp, type SocialPlatform } from "../src/index";
 
 const email = (process.env.SEED_OWNER_EMAIL || "owner@leadflow.local").toLowerCase();
 const password = process.env.SEED_OWNER_PASSWORD || "change-me-please";
@@ -62,42 +57,38 @@ const LEADS: SampleLead[] = [
   { name: "Mehwish Ali", company: "Threads Boutique", email: "mehwish@threadsboutique.example", phone: "+923331234520", website: "https://threadsboutique.example", country: "PK", city: "Karachi", niche: "E-commerce", source: "Instagram", stage: "contacted", problem: "Shopify theme loads 38 scripts; collection pages thin content.", socials: { INSTAGRAM: "https://instagram.com/threadsboutique.example", FACEBOOK: "https://facebook.com/threadsboutique.example" }, tags: ["local-seo"] },
 ];
 
-
 async function main() {
-  const passwordHash = await bcrypt.hash(password, 12);
-  const user = await prisma.user.upsert({
-    where: { email },
-    update: {},
-    create: { email, name, passwordHash, role: "OWNER" },
-  });
+  await ensureIndexes();
+  let user = await col.users().findOne({ email });
+  if (!user) {
+    user = { ...stamp(), email, name, passwordHash: await bcrypt.hash(password, 12), role: "OWNER", sessionVersion: 0 };
+    await col.users().insertOne(user);
+  }
+  const userId = user._id;
 
-  await prisma.settings.upsert({
-    where: { userId: user.id },
-    update: {},
-    create: { userId: user.id },
-  });
+  await col.settings().updateOne(
+    { userId },
+    { $setOnInsert: { ...stamp(), userId, timezone: "Asia/Karachi", defaultCountry: "PK" } },
+    { upsert: true },
+  );
 
   for (const [order, s] of DEFAULT_STAGES.entries()) {
-    await prisma.pipelineStage.upsert({
-      where: { userId_key: { userId: user.id, key: s.key } },
-      update: {},
-      create: { userId: user.id, order, ...s },
-    });
+    await col.stages().updateOne(
+      { userId, key: s.key },
+      { $setOnInsert: { ...stamp(), userId, order, key: s.key, name: s.name, color: s.color, isWon: "isWon" in s, isLost: "isLost" in s } },
+      { upsert: true },
+    );
   }
-  const stages = await prisma.pipelineStage.findMany({ where: { userId: user.id } });
-  const stageId = (key: string) => stages.find((s) => s.key === key)?.id;
+  const stages = await col.stages().find({ userId }).toArray();
+  const stageId = (key: string) => stages.find((s) => s.key === key)?._id ?? null;
 
   const tagColors: Record<string, string> = { hot: "#ef4444", "local-seo": "#22c55e", us: "#3b82f6", uk: "#8b5cf6" };
   for (const [tagName, color] of Object.entries(tagColors)) {
-    await prisma.tag.upsert({
-      where: { userId_name: { userId: user.id, name: tagName } },
-      update: {},
-      create: { userId: user.id, name: tagName, color },
-    });
+    await col.tags().updateOne({ userId, name: tagName }, { $setOnInsert: { ...stamp(), userId, name: tagName, color } }, { upsert: true });
   }
-  const tags = await prisma.tag.findMany({ where: { userId: user.id } });
+  const tags = await col.tags().find({ userId }).toArray();
 
-  if ((await prisma.lead.count({ where: { userId: user.id } })) > 0) {
+  if ((await col.leads().countDocuments({ userId })) > 0) {
     console.log(`Seed: leads already exist for ${email}, skipping sample leads.`);
     return;
   }
@@ -106,62 +97,65 @@ async function main() {
   const day = 86_400_000;
   for (const [i, l] of LEADS.entries()) {
     const contacted = !["new", "researched"].includes(l.stage);
-    const lead = await prisma.lead.create({
-      data: {
-        userId: user.id,
-        name: l.name,
-        firstName: l.name.split(" ")[0],
-        company: l.company,
-        email: l.email,
-        phone: l.phone,
-        website: l.website,
-        websiteDomain: l.website ? new URL(l.website).hostname.replace(/^www\./, "") : null,
-        country: l.country,
-        city: l.city,
-        niche: l.niche,
-        source: l.source,
-        problemFound: l.problem,
-        stageId: stageId(l.stage),
-        stageOrder: i,
-        dealValue: l.dealValue,
-        createdAt: new Date(now - (LEADS.length - i) * 2 * day),
-        lastContactedAt: contacted ? new Date(now - (i % 5) * day) : null,
-        nextFollowUpAt: contacted && !["won", "lost"].includes(l.stage) ? new Date(now + ((i % 4) - 1) * day) : null,
-        socials: { create: Object.entries(l.socials ?? {}).map(([platform, url]) => ({ platform: platform as SocialPlatform, url })) },
-        tags: { create: (l.tags ?? []).map((t) => ({ tagId: tags.find((x) => x.name === t)!.id })) },
-      },
+    const createdAt = new Date(now - (LEADS.length - i) * 2 * day);
+    const lead = newLead({
+      userId,
+      name: l.name,
+      firstName: l.name.split(" ")[0],
+      company: l.company,
+      email: l.email ?? null,
+      phone: l.phone ?? null,
+      website: l.website ?? null,
+      websiteDomain: l.website ? new URL(l.website).hostname.replace(/^www\./, "") : null,
+      country: l.country,
+      city: l.city,
+      niche: l.niche,
+      source: l.source,
+      problemFound: l.problem ?? null,
+      stageId: stageId(l.stage),
+      stageOrder: i,
+      dealValue: l.dealValue ?? null,
+      createdAt,
+      updatedAt: createdAt,
+      lastContactedAt: contacted ? new Date(now - (i % 5) * day) : null,
+      nextFollowUpAt: contacted && !["won", "lost"].includes(l.stage) ? new Date(now + ((i % 4) - 1) * day) : null,
     });
+    await col.leads().insertOne(lead);
+    const socials = Object.entries(l.socials ?? {}) as [SocialPlatform, string][];
+    if (socials.length) await col.socials().insertMany(socials.map(([platform, url]) => ({ ...stamp(), leadId: lead._id, platform, url })));
+    const leadTags = (l.tags ?? []).map((t) => ({ _id: stamp()._id, leadId: lead._id, tagId: tags.find((x) => x.name === t)!._id, createdAt: new Date() }));
+    if (leadTags.length) await col.leadTags().insertMany(leadTags);
 
     if (contacted && l.email) {
-      await prisma.interaction.create({
-        data: {
-          leadId: lead.id,
+      await col.interactions().insertOne(
+        newInteraction({
+          leadId: lead._id,
           type: "EMAIL",
           direction: "OUT",
           platform: "gmail",
           subject: `Quick note about ${l.website?.replace("https://", "")}`,
-          body: `Hi ${lead.firstName},\n\nI noticed ${l.problem ?? "a few SEO issues"} on your site...`,
+          body: `Hi ${lead.firstName},
+
+I noticed ${l.problem ?? "a few SEO issues"} on your site...`,
           occurredAt: new Date(now - ((i % 5) + 3) * day),
-        },
-      });
+        }),
+      );
     }
     if (["replied", "call_booked", "proposal_sent", "won"].includes(l.stage)) {
-      await prisma.interaction.create({
-        data: {
-          leadId: lead.id,
+      await col.interactions().insertOne(
+        newInteraction({
+          leadId: lead._id,
           type: "EMAIL",
           direction: "IN",
           platform: "gmail",
           body: "Thanks for reaching out — yes, we've been meaning to fix the website. What would this cost?",
           classification: "INTERESTED",
           occurredAt: new Date(now - ((i % 5) + 1) * day),
-        },
-      });
+        }),
+      );
     }
     if (l.stage === "won" && l.dealValue) {
-      await prisma.deal.create({
-        data: { leadId: lead.id, title: "SEO retainer", value: l.dealValue, status: "WON", closedAt: new Date(now - day) },
-      });
+      await col.deals().insertOne({ ...stamp(), leadId: lead._id, title: "SEO retainer", value: l.dealValue, currency: "USD", status: "WON", closedAt: new Date(now - day) });
     }
   }
   console.log(`Seed: created owner ${email} with ${LEADS.length} sample leads.`);
@@ -170,5 +164,5 @@ async function main() {
 try {
   await main();
 } finally {
-  await prisma.$disconnect();
+  await closeDb();
 }

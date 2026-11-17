@@ -17,8 +17,8 @@ tasks, templates, scoring or analytics; phases below that describe them are hist
 ## Architecture
 
 ```
-┌──────────────┐ http://localhost:3000  ┌────────────────────────────┐   Prisma   ┌──────────────────┐
-│   Browser    │ ─────────────────────▶ │ apps/web  (Next.js 16)     │ ─────────▶ │ MongoDB 8 (rs0)  │
+┌──────────────┐ http://localhost:3000  ┌────────────────────────────┐   driver   ┌──────────────────┐
+│   Browser    │ ─────────────────────▶ │ apps/web  (Next.js 16)     │ ─────────▶ │ MongoDB 8        │
 │  (PWA/Push)  │ ◀───────────────────── │  App Router, Server Actions│            │  app data, locks │
 └──────────────┘                        │  Auth.js, /api/* routes    │            └──────────────────┘
                                         └────────────────────────────┘
@@ -34,7 +34,7 @@ tasks, templates, scoring or analytics; phases below that describe them are hist
 |---|---|
 | Web | Next.js 16 (App Router, TS), Tailwind CSS 4, shadcn/ui, TanStack Table, RHF + Zod, dnd-kit, Recharts, next-themes |
 | Auth | Auth.js (next-auth v5) credentials provider, bcrypt hashes, JWT session cookie, built-in CSRF |
-| DB | MongoDB 8 as a single-node replica set, Prisma 6 MongoDB connector (PostgreSQL 17 + pgvector + Prisma 7 until 2026-11-17) |
+| DB | MongoDB 8 (plain server, no replica set) through the official `mongodb` driver 7.8 — no ORM (Prisma 6 until 2026-11-18; PostgreSQL 17 + Prisma 7 until 2026-11-17) |
 | Jobs | None since 2026-11-17 (worker removed; BullMQ + Redis before that) |
 | Import | papaparse (CSV), SheetJS `xlsx` community build (XLSX), libphonenumber-js |
 | Tests | Vitest (web) |
@@ -43,7 +43,7 @@ tasks, templates, scoring or analytics; phases below that describe them are hist
 
 ---
 
-## Database schema (Prisma, summary)
+## Database schema (summary — `packages/db/src/types.ts`)
 
 All tables: `id cuid`, `createdAt`, `updatedAt`. Single owner today, but every row carries `userId`
 so team members can be added later.
@@ -63,8 +63,9 @@ so team members can be added later.
 | Deal | leadId, title, value, currency, status (OPEN/WON/LOST), closedAt |
 | Meeting | leadId, startsAt, durationMin, location/link, notes |
 
-On MongoDB every id is a cuid string stored as `_id`, money fields are `Float` (no Decimal), `LeadTag`
-has its own id plus a unique (leadId, tagId), and `Lock` holds per-key locks.
+Collection names are the type names above (`Lead`, `Interaction`, …). Every id is a string stored as
+`_id`, money is a number, `LeadTag` has its own id plus a unique (leadId, tagId), and `Lock` holds
+one-time keys (first-run setup). Indexes: `ensureIndexes()` in `packages/db/src/index.ts`.
 
 ---
 
@@ -339,9 +340,34 @@ services and can pay. Done in this order:
       were dropped from the dev database
 - [x] Checks: typecheck, lint, 30 Vitest
 
+### Phase 17 — Prisma removed; native MongoDB driver (2026-11-18)
+- [x] `packages/db` rewritten on the official `mongodb` driver 7.8.0: document types (`src/types.ts`),
+      typed collections `col.*` (same collection names as before, so stored data is read as-is),
+      `newId()` / `stamp()` / `newLead()` / `newInteraction()` / `createOwner()`, `ensureIndexes()`,
+      `withId()`, `isDuplicateKey()`, `escapeRegex()`; scripts `db:setup` (indexes) and `db:seed`
+- [x] Deleted `schema.prisma`, `prisma.config.ts`, `normalize.ts`, `nulls.ts`, `src/lib/lock.ts` and
+      `scripts/mongo.mjs`; uninstalled `prisma`, `@prisma/client`, `dotenv`; npm scripts `db:push`,
+      `db:generate`, `db:studio`, `mongo` replaced by `db:setup`
+- [x] Every query ported (~30 files). No transactions: single atomic writes, a stage change logs its
+      timeline entry only if it actually moved the lead, tag links rely on their unique index, and
+      first-run setup inserts a one-time `Lock` document instead of a locked transaction; bulk joins in
+      `src/lib/leads/relations.ts`; search via `$regex` on escaped text
+- [x] **No replica set needed:** `DATABASE_URL=mongodb://127.0.0.1:27017/leadflow` — the normal MongoDB
+      Windows service. All data (1 user, 439 leads, 439 interactions, 476 socials, stages, settings,
+      import job) copied from the old :27018 instance and compared document by document; the :27018
+      server was shut down, its `.mongo-data/` folder kept as a backup
+- [x] Checks: typecheck, lint, 30 Vitest, production build; signed-in test account: every page 200;
+      add lead, log email and meeting, follow-up, tag (twice, no duplicate), import, Kanban move,
+      delete and region save checked in the database; test account deleted afterwards
+
 ---
 
 ## Current status (2026-11-18)
+
+**Native MongoDB driver (18 Nov, later):** see Phase 17. The app runs on the plain MongoDB service at
+`mongodb://127.0.0.1:27017/leadflow` — no Prisma, no replica set, no extra database process.
+`.mongo-data/` (the old :27018 copy) can be deleted once you're happy with the move. Work is on branch
+`simplify-client-book`.
 
 **Simplified to a client book (18 Nov):** see Phases 14–16. Next.js upgraded 16.4.3 → 16.4.6 (with `eslint-config-next`):
 16.4.3 had a security advisory and `next dev` exited after printing it. Verified: production build

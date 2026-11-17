@@ -1,7 +1,7 @@
 import { NextResponse, type NextRequest } from "next/server";
 import { z } from "zod";
 import { exportLeadsCsv } from "@/lib/leads/export";
-import { buildLeadWhere, parseLeadFilters } from "@/lib/leads/query";
+import { leadListFilter, parseLeadFilters } from "@/lib/leads/query";
 import { isSameOrigin } from "@/lib/http";
 import { getSettings, getUserId } from "@/lib/session";
 
@@ -22,7 +22,7 @@ export async function GET(req: NextRequest) {
   if (!userId) return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
   const { timezone } = await getSettings(userId);
   const filters = parseLeadFilters(Object.fromEntries(req.nextUrl.searchParams));
-  return csvResponse(await exportLeadsCsv(userId, buildLeadWhere(userId, filters, timezone)));
+  return csvResponse(await exportLeadsCsv(userId, await leadListFilter(userId, filters, timezone)));
 }
 
 /** POST { ids: [...] }: export the selected leads. */
@@ -32,5 +32,5 @@ export async function POST(req: NextRequest) {
   if (!userId) return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
   const parsed = z.object({ ids: z.array(z.string()).min(1).max(50_000) }).safeParse(await req.json().catch(() => null));
   if (!parsed.success) return NextResponse.json({ error: "Invalid request" }, { status: 400 });
-  return csvResponse(await exportLeadsCsv(userId, { id: { in: parsed.data.ids } }));
+  return csvResponse(await exportLeadsCsv(userId, { _id: { $in: parsed.data.ids } }));
 }

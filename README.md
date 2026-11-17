@@ -19,13 +19,13 @@ every conversation with them, so you can always look back at what was said.
 | Pipeline | Kanban board to drag clients between stages (New → Contacted → … → Won / Lost) |
 | Your data | "Back up now" (`mongodump`, keeps 14), "Export all data" (JSON), do-not-contact list |
 
-**Stack:** Next.js 16 (App Router, TypeScript, Tailwind, shadcn-style UI on Radix), Auth.js, Prisma 6 +
-MongoDB 8. No Docker: everything runs from the terminal.
+**Stack:** Next.js 16 (App Router, TypeScript, Tailwind, shadcn-style UI on Radix), Auth.js, MongoDB 8
+through the official `mongodb` Node.js driver. No Docker: everything runs from the terminal.
 
 ```
 apps/web       Next.js app
-packages/db    Prisma schema (MongoDB), seed, shared client
-scripts/       mongo.mjs (local replica set without admin rights), with-env.mjs, decrypt-backup.mjs
+packages/db    MongoDB access: document types, collections, indexes, seed
+scripts/       with-env.mjs (loads .env), decrypt-backup.mjs
 ```
 
 Docs: [PLAN.md](PLAN.md) — architecture, schema, checklist and **current status / open items** ·
@@ -37,8 +37,8 @@ Docs: [PLAN.md](PLAN.md) — architecture, schema, checklist and **current statu
 ## Requirements
 
 - **Node.js 22+**
-- **MongoDB 8** (free Community Server), **run as a replica set** — see below
-- **MongoDB Database Tools** (`mongodump`, for backups); **MongoDB Shell** (`mongosh`) is handy
+- **MongoDB 8** (free Community Server) running as a normal service — no replica set or other setup
+- **MongoDB Database Tools** (`mongodump`, for backups); **MongoDB Compass** or **Shell** are handy
 
 On Windows all of it installs with winget (an admin prompt appears for some):
 
@@ -46,41 +46,13 @@ On Windows all of it installs with winget (an admin prompt appears for some):
 winget install MongoDB.Server MongoDB.Shell MongoDB.DatabaseTools
 ```
 
-### Turn MongoDB into a replica set (one time)
-
-Prisma needs transactions, and MongoDB only offers them on a replica set — a single server works fine.
-
-1. Open `C:\Program Files\MongoDB\Server\<version>\bin\mongod.cfg` as administrator and add at the end:
-
-   ```yaml
-   replication:
-     replSetName: rs0
-   ```
-
-2. Restart MongoDB (admin PowerShell): `Restart-Service MongoDB`
-3. Initiate the set once:
-
-   ```powershell
-   mongosh --eval "rs.initiate({ _id: 'rs0', members: [{ _id: 0, host: '127.0.0.1:27017' }] })"
-   ```
-
-On Linux/macOS: start `mongod --replSet rs0` (or add the same `replication` block to `/etc/mongod.conf`)
-and run the same `rs.initiate(...)`.
-
-**No admin rights?** Run `npm run mongo` instead (after `npm install`). It starts a separate, user-owned
-`mongod` as replica set `rs0` on port **27018**, with its data in `.mongo-data/` (gitignored), and initiates
-the set the first time. Then set
-`DATABASE_URL=mongodb://127.0.0.1:27018/leadflow?replicaSet=rs0&directConnection=true`.
-`npm run start:all` runs `npm run mongo` first, so after a reboot it starts again on its own. In Compass, connect to
-`mongodb://localhost:27018/?directConnection=true`.
-
 ## Install
 
 ```powershell
 git clone <your repo> leadflow; cd leadflow
 copy .env.example .env               # Linux/macOS: cp .env.example .env — then fill it in (table below)
 npm install                          # if npm asks to approve install scripts: npm install-scripts approve <pkg>
-npm run db:push                      # create the collections and indexes
+npm run db:setup                     # create the indexes (also run by start:all)
 npm run db:seed                      # optional: owner account + 20 sample leads (uses SEED_OWNER_* from .env)
 ```
 
@@ -88,18 +60,20 @@ Fill in `.env`:
 
 | Variable | How to generate |
 |---|---|
-| `DATABASE_URL` | `mongodb://127.0.0.1:27017/leadflow?replicaSet=rs0&directConnection=true` (the default) |
+| `DATABASE_URL` | `mongodb://127.0.0.1:27017/leadflow` (the default: your local MongoDB, database `leadflow`) |
 | `AUTH_SECRET` | `node -e "console.log(require('crypto').randomBytes(32).toString('base64'))"` |
 | `BACKUP_ENCRYPTION_KEY` | optional, recommended: same command as `AUTH_SECRET`; encrypts backups — keep a copy elsewhere |
 
 ## Run
 
 ```powershell
-npm run start:all     # MongoDB on :27018 (see above) + web app → http://localhost:3000
-npm run dev           # web app only, if your MongoDB is already running (e.g. the Windows service)
+npm run start:all     # checks the database indexes, then starts the web app → http://localhost:3000
+npm run dev           # web app only
 ```
 
 Open <http://localhost:3000> and create your owner account (or sign in with the seeded one).
+
+In MongoDB Compass, connect to `mongodb://localhost:27017/` and open the `leadflow` database to see your data.
 
 For everyday use without dev reloads: `npm run build` once (and after every update), then
 `npm run start:prod`.
@@ -144,7 +118,7 @@ For everyday use without dev reloads: `npm run build` once (and after every upda
   ```powershell
   # encrypted backups: decrypt first (reads BACKUP_ENCRYPTION_KEY from the environment or .env)
   node scripts/decrypt-backup.mjs backups/leadflow-YYYY-MM-DD-HH-MM.archive.gz.enc
-  mongorestore --uri "mongodb://127.0.0.1:27017/?replicaSet=rs0&directConnection=true" --archive=backups/leadflow-YYYY-MM-DD-HH-MM.archive.gz --gzip --drop
+  mongorestore --uri "mongodb://127.0.0.1:27017/" --archive=backups/leadflow-YYYY-MM-DD-HH-MM.archive.gz --gzip --drop
   ```
 
 - **Export all data** (Settings → Backup & export) downloads everything as JSON (never includes passwords).
@@ -155,17 +129,15 @@ For everyday use without dev reloads: `npm run build` once (and after every upda
 npm run lint            # ESLint
 npm run typecheck       # TypeScript (web + db)
 npm test                # Vitest (web)
-npm run db:studio       # browse the database
 ```
 
-Changing the schema: edit `packages/db/prisma/schema.prisma`, then `npm run db:push`. MongoDB has no
-migrations: `db push` creates new indexes and regenerates the client, then `prisma/normalize.ts` stores
-`null` in new optional fields of existing documents.
+The document shapes live in `packages/db/src/types.ts` and the indexes in `ensureIndexes()`
+(`packages/db/src/index.ts`); `npm run db:setup` applies new indexes. MongoDB needs no migrations.
 
 ## Troubleshooting
 
 | Symptom | Fix |
 |---|---|
 | Port 3000 already in use | Stop the other program |
-| "Transactions are not supported" / "needs to perform transactions" | MongoDB isn't a replica set yet — see *Turn MongoDB into a replica set* (or use `npm run mongo`) |
+| "connect ECONNREFUSED 127.0.0.1:27017" | MongoDB isn't running: start the **MongoDB** service (`services.msc`) |
 | "mongodump couldn't start" | Install MongoDB Database Tools, or set `MONGO_TOOLS_DIR` to the folder with `mongodump` |

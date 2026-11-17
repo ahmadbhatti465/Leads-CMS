@@ -1,9 +1,10 @@
 import type { Metadata } from "next";
 import Link from "next/link";
 import { Settings2 } from "lucide-react";
-import { prisma } from "@leadflow/db";
+import { col } from "@leadflow/db";
 import { PageHeader } from "@/components/app-shell/shell";
 import { Button } from "@/components/ui/button";
+import { tagsByLead } from "@/lib/leads/relations";
 import { getSettings, requireUserId } from "@/lib/session";
 import { KanbanBoard, type BoardLead } from "./kanban-board";
 
@@ -14,49 +15,40 @@ const PER_STAGE = 200;
 export default async function PipelinePage() {
   const userId = await requireUserId();
   const { timezone } = await getSettings(userId);
-  const stages = await prisma.pipelineStage.findMany({
-    where: { userId },
-    orderBy: { order: "asc" },
-    select: { id: true, name: true, color: true, isWon: true, isLost: true },
-  });
+  const stages = (await col.stages().find({ userId }).sort({ order: 1 }).toArray()).map((s) => ({
+    id: s._id,
+    name: s.name,
+    color: s.color,
+    isWon: s.isWon,
+    isLost: s.isLost,
+  }));
 
   const perStage = await Promise.all(
     stages.map(async (s) => {
       const where = { userId, deletedAt: null, stageId: s.id };
-      const [count, value, leads] = await Promise.all([
-        prisma.lead.count({ where }),
-        prisma.lead.aggregate({ where, _sum: { dealValue: true } }),
-        prisma.lead.findMany({
-          where,
-          orderBy: [{ stageOrder: "asc" }, { createdAt: "desc" }],
-          take: PER_STAGE,
-          select: {
-            id: true,
-            name: true,
-            company: true,
-            websiteDomain: true,
-            niche: true,
-            stageOrder: true,
-            nextFollowUpAt: true,
-            dealValue: true,
-            tags: { select: { tag: { select: { id: true, name: true, color: true } } } },
-          },
-        }),
+      const [count, sum, leads] = await Promise.all([
+        col.leads().countDocuments(where),
+        col
+          .leads()
+          .aggregate<{ total: number }>([{ $match: where }, { $group: { _id: null, total: { $sum: "$dealValue" } } }])
+          .toArray(),
+        col.leads().find(where).sort({ stageOrder: 1, createdAt: -1 }).limit(PER_STAGE).toArray(),
       ]);
-      return { stageId: s.id, count, value: Number(value._sum.dealValue ?? 0), leads };
+      return { stageId: s.id, count, value: Number(sum[0]?.total ?? 0), leads };
     }),
   );
+  const leadTags = await tagsByLead(perStage.flatMap((p) => p.leads.map((l) => l._id)));
 
   const leads: BoardLead[] = perStage.flatMap((p) =>
     p.leads.map((l) => ({
-      id: l.id,
+      id: l._id,
       stageId: p.stageId,
       name: l.name,
       subtitle: [l.company !== l.name ? l.company : null, l.websiteDomain ?? l.niche].filter(Boolean).join(" · "),
       stageOrder: l.stageOrder,
       nextFollowUpAt: l.nextFollowUpAt?.toISOString() ?? null,
       dealValue: l.dealValue ? Number(l.dealValue) : null,
-      tags: l.tags.map((t) => t.tag),
+      tags: (leadTags.get(l._id) ?? []).map((t) => ({ id: t._id, name: t.name, color: t.color })),
     })),
   );
 

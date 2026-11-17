@@ -3,7 +3,7 @@
 import bcrypt from "bcryptjs";
 import { revalidatePath } from "next/cache";
 import { z } from "zod";
-import { prisma } from "@leadflow/db";
+import { col, isDuplicateKey, stamp } from "@leadflow/db";
 import { AuthError } from "next-auth";
 import { signIn } from "@/auth";
 import { PublicError, publicMessage } from "@/lib/errors";
@@ -20,13 +20,16 @@ export async function changePassword(input: PasswordInput): Promise<ActionResult
   const userId = await requireUserId();
   const parsed = passwordSchema.safeParse(input);
   if (!parsed.success) return firstIssue(parsed.error);
-  const user = await prisma.user.findUniqueOrThrow({ where: { id: userId }, select: { email: true, passwordHash: true } });
+  const user = await col.users().findOne({ _id: userId }, { projection: { email: 1, passwordHash: 1 } });
+  if (!user) return { ok: false, error: "Account not found" };
   if (!(await bcrypt.compare(parsed.data.current, user.passwordHash))) return { ok: false, error: "Current password is wrong" };
   // Bumping sessionVersion signs out every other browser (a stolen session stops working too).
-  await prisma.user.update({
-    where: { id: userId },
-    data: { passwordHash: await bcrypt.hash(parsed.data.password, 12), sessionVersion: { increment: 1 } },
-  });
+  await col
+    .users()
+    .updateOne(
+      { _id: userId },
+      { $set: { passwordHash: await bcrypt.hash(parsed.data.password, 12), updatedAt: new Date() }, $inc: { sessionVersion: 1 } },
+    );
   // …then give this browser a fresh session so the user stays signed in here. It must redirect: a page
   // re-rendered in this same request would still read the old (now revoked) cookie and bounce to /login.
   try {
@@ -43,7 +46,7 @@ export async function saveRegion(input: RegionInput): Promise<ActionResult> {
   const parsed = regionSchema.safeParse(input);
   if (!parsed.success) return firstIssue(parsed.error);
   await getSettings(userId);
-  await prisma.settings.update({ where: { userId }, data: parsed.data });
+  await col.settings().updateOne({ userId }, { $set: { ...parsed.data, updatedAt: new Date() } });
   revalidatePath("/", "layout");
   return { ok: true, message: "Region saved" };
 }
@@ -79,7 +82,7 @@ export async function saveStages(input: z.input<typeof stagesSchema>): Promise<A
   if (!parsed.success) return firstIssue(parsed.error);
   const { stages, deletions } = parsed.data;
 
-  const existing = await prisma.pipelineStage.findMany({ where: { userId } });
+  const existing = (await col.stages().find({ userId }).toArray()).map((s) => ({ id: s._id, key: s.key }));
   const ownIds = new Set(existing.map((s) => s.id));
   if (stages.some((s) => s.id && !ownIds.has(s.id)) || deletions.some((d) => !ownIds.has(d.id))) {
     return { ok: false, error: "Unknown stage" };
@@ -91,7 +94,7 @@ export async function saveStages(input: z.input<typeof stagesSchema>): Promise<A
   }
 
   try {
-    await saveStagesTx(userId, existing, stages, deletions);
+    await applyStages(userId, existing, stages, deletions);
   } catch (err) {
     return { ok: false, error: publicMessage(err, "Couldn't save stages", "[settings]") };
   }
@@ -102,37 +105,40 @@ export async function saveStages(input: z.input<typeof stagesSchema>): Promise<A
   return { ok: true, message: "Pipeline saved" };
 }
 
-async function saveStagesTx(
+/** Applies the edited stage list: updates, creates (in order), then deletions with their leads moved. */
+async function applyStages(
   userId: string,
   existing: { id: string; key: string }[],
   stages: z.infer<typeof stagesSchema>["stages"],
   deletions: z.infer<typeof stagesSchema>["deletions"],
 ) {
-  await prisma.$transaction(async (tx) => {
-    const keys = new Set(existing.map((s) => s.key));
-    const finalIds: string[] = [];
-    for (const [order, s] of stages.entries()) {
-      if (s.id) {
-        await tx.pipelineStage.update({ where: { id: s.id }, data: { name: s.name, color: s.color, isWon: s.isWon, isLost: s.isLost, order } });
-        finalIds.push(s.id);
-      } else {
-        let key = slugify(s.name);
-        for (let n = 2; keys.has(key); n++) key = `${slugify(s.name)}_${n}`;
-        keys.add(key);
-        const created = await tx.pipelineStage.create({
-          data: { userId, key, name: s.name, color: s.color, isWon: s.isWon, isLost: s.isLost, order },
-        });
-        finalIds.push(created.id);
-      }
-    }
-    for (const d of deletions) {
-      // moveTo may reference a stage created in this same save (by index "new:<n>").
-      const target = d.moveTo.startsWith("new:") ? finalIds[Number(d.moveTo.slice(4))] : d.moveTo;
-      if (!target || !finalIds.includes(target)) throw new PublicError("Pick a stage to move leads into");
-      await tx.lead.updateMany({ where: { userId, stageId: d.id }, data: { stageId: target } });
-      await tx.pipelineStage.delete({ where: { id: d.id } });
-    }
+  const keys = new Set(existing.map((s) => s.key));
+  // Work out every target first, so a bad deletion is refused before anything is written.
+  const plan = stages.map((s) => {
+    if (s.id) return { ...s, id: s.id, key: "", isNew: false };
+    let key = slugify(s.name);
+    for (let n = 2; keys.has(key); n++) key = `${slugify(s.name)}_${n}`;
+    keys.add(key);
+    return { ...s, id: stamp()._id, key, isNew: true };
   });
+  const finalIds = plan.map((s) => s.id);
+  const moves = deletions.map((d) => {
+    // moveTo may reference a stage created in this same save (by index "new:<n>").
+    const target = d.moveTo.startsWith("new:") ? finalIds[Number(d.moveTo.slice(4))] : d.moveTo;
+    if (!target || !finalIds.includes(target)) throw new PublicError("Pick a stage to move leads into");
+    return { from: d.id, to: target };
+  });
+
+  const now = new Date();
+  for (const [order, s] of plan.entries()) {
+    const fields = { name: s.name, color: s.color, isWon: s.isWon, isLost: s.isLost, order, updatedAt: now };
+    if (s.isNew) await col.stages().insertOne({ _id: s.id, userId, key: s.key, createdAt: now, ...fields });
+    else await col.stages().updateOne({ _id: s.id, userId }, { $set: fields });
+  }
+  for (const m of moves) {
+    await col.leads().updateMany({ userId, stageId: m.from }, { $set: { stageId: m.to, updatedAt: now } });
+    await col.stages().deleteOne({ _id: m.from, userId });
+  }
 }
 
 // ───────────── Tags ─────────────
@@ -146,13 +152,18 @@ export async function saveTag(id: string | null, input: { name: string; color: s
   const userId = await requireUserId();
   const parsed = tagEditSchema.safeParse(input);
   if (!parsed.success) return firstIssue(parsed.error);
-  const clash = await prisma.tag.findFirst({ where: { userId, name: parsed.data.name, NOT: id ? { id } : undefined } });
+  const clash = await col.tags().findOne({ userId, name: parsed.data.name, ...(id ? { _id: { $ne: id } } : {}) });
   if (clash) return { ok: false, error: "A tag with that name already exists" };
   if (id) {
-    const { count } = await prisma.tag.updateMany({ where: { id, userId }, data: parsed.data });
-    if (!count) return { ok: false, error: "Tag not found" };
+    const { matchedCount } = await col.tags().updateOne({ _id: id, userId }, { $set: { ...parsed.data, updatedAt: new Date() } });
+    if (!matchedCount) return { ok: false, error: "Tag not found" };
   } else {
-    await prisma.tag.create({ data: { userId, ...parsed.data } });
+    try {
+      await col.tags().insertOne({ ...stamp(), userId, ...parsed.data });
+    } catch (err) {
+      if (isDuplicateKey(err)) return { ok: false, error: "A tag with that name already exists" };
+      throw err;
+    }
   }
   revalidatePath("/settings/tags");
   revalidatePath("/leads");
@@ -161,7 +172,8 @@ export async function saveTag(id: string | null, input: { name: string; color: s
 
 export async function deleteTag(id: string): Promise<ActionResult> {
   const userId = await requireUserId();
-  await prisma.tag.deleteMany({ where: { id, userId } });
+  const { deletedCount } = await col.tags().deleteOne({ _id: id, userId });
+  if (deletedCount) await col.leadTags().deleteMany({ tagId: id });
   revalidatePath("/settings/tags");
   revalidatePath("/leads");
   return { ok: true, message: "Tag deleted" };
@@ -185,13 +197,13 @@ export async function saveCustomField(id: string | null, input: z.input<typeof c
 
   if (id) {
     // The key stays stable so existing lead values keep working after a rename.
-    const { count } = await prisma.customField.updateMany({ where: { id, userId }, data: { label, type, options } });
-    if (!count) return { ok: false, error: "Field not found" };
+    const { matchedCount } = await col.customFields().updateOne({ _id: id, userId }, { $set: { label, type, options, updatedAt: new Date() } });
+    if (!matchedCount) return { ok: false, error: "Field not found" };
   } else {
     const base = slugify(label);
     let key = base;
-    for (let n = 2; await prisma.customField.findUnique({ where: { userId_key: { userId, key } } }); n++) key = `${base}_${n}`;
-    await prisma.customField.create({ data: { userId, key, label, type, options } });
+    for (let n = 2; await col.customFields().findOne({ userId, key }); n++) key = `${base}_${n}`;
+    await col.customFields().insertOne({ ...stamp(), userId, key, label, type, options });
   }
   revalidatePath("/settings/fields");
   return { ok: true, message: "Field saved" };
@@ -200,7 +212,7 @@ export async function saveCustomField(id: string | null, input: z.input<typeof c
 export async function deleteCustomField(id: string): Promise<ActionResult> {
   const userId = await requireUserId();
   // Values stay in each lead's customValues JSON, so re-creating the field restores them.
-  await prisma.customField.deleteMany({ where: { id, userId } });
+  await col.customFields().deleteOne({ _id: id, userId });
   revalidatePath("/settings/fields");
   return { ok: true, message: "Field deleted" };
 }

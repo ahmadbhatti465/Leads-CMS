@@ -24,8 +24,8 @@ said and agreed. Two rules shape everything:
  Browser (you)
     │  http://localhost:3000
     ▼
- ┌─────────────────────────────┐   Prisma   ┌─────────────────────────────┐
- │ WEB APP  (apps/web)         │ ─────────▶ │ MONGODB 8 (replica set rs0) │
+ ┌─────────────────────────────┐  driver    ┌─────────────────────────────┐
+ │ WEB APP  (apps/web)         │ ─────────▶ │ MONGODB 8 (plain server)    │
  │ Next.js 16 · Auth.js        │            │ all app data, locks         │
  │ pages, server actions,      │            └─────────────────────────────┘
  │ API routes                  │
@@ -35,10 +35,9 @@ said and agreed. Two rules shape everything:
 | Piece | Code | Started by | Port |
 |---|---|---|---|
 | Web app | `apps/web/src` | `npm run dev` | 3000 |
-| MongoDB | `packages/db/prisma` | the MongoDB Windows service (`mongod --replSet rs0`), or `npm run mongo` | 27017 (service) / 27018 (`npm run mongo`) |
+| MongoDB | `packages/db` | the MongoDB Windows service | 27017 |
 
-`npm run start:all` runs `scripts/mongo.mjs` (starts the user-owned MongoDB on :27018 if it isn't
-running and initiates the replica set the first time) and then `next dev`.
+`npm run start:all` runs `npm run db:setup` (creates any missing indexes) and then `next dev`.
 
 There is no background process: nothing runs on a timer. Backups run when you click **Back up now**.
 The AI service, worker, notifications, tasks, templates, lead scoring and analytics were removed on
@@ -62,8 +61,8 @@ Leads-CMS/
 │       ├── src/app/api/             route handlers: auth, exports
 │       ├── src/lib/                 all business logic (see §7)
 │       └── src/components/          UI (shadcn-style on Radix), lead form, timeline, quick-log
-├── packages/db/                     Prisma schema (MongoDB), seed, normalize.ts, shared client
-├── scripts/                         mongo.mjs (local replica set), with-env.mjs (loads .env),
+├── packages/db/                     MongoDB access: types, collections, indexes, seed (scripts/)
+├── scripts/                         with-env.mjs (loads .env),
 │                                    decrypt-backup.mjs
 └── backups/                         mongodump archives
 ```
@@ -73,24 +72,27 @@ Leads-CMS/
 ## 3. Configuration and startup
 
 - **One `.env` file at the repo root** is shared by everything. The web app loads it through
-  `scripts/with-env.mjs`, which reads `.env` (if it exists) and then starts Next.js; Prisma loads it
-  in `packages/db/prisma.config.ts`.
+  `scripts/with-env.mjs`, which reads `.env` (if it exists) and then starts Next.js (or a db script).
 - **Important variables:** `DATABASE_URL`, `AUTH_SECRET`, `BACKUP_DIR` / `BACKUP_KEEP` /
   `BACKUP_ENCRYPTION_KEY`. Every variable is documented in
   `.env.example`.
-- **Database:** MongoDB through Prisma 6's MongoDB connector. MongoDB must run as a replica set
-  (`rs0`, even with one server) because Prisma uses transactions. The schema lives in
-  `packages/db/prisma/schema.prisma`; there are no migrations: `npm run db:push` creates collections
-  and indexes, regenerates the client and runs `prisma/normalize.ts`. Ids are cuid strings stored as
-  `_id`.
-- **Prisma client** (`packages/db/src/index.ts`) is created lazily on first use, so builds and
-  imports work without a database. It carries one extension (`src/nulls.ts`): on MongoDB, Prisma
-  leaves unset optional fields out of a document, but its `{ field: null }` filter only matches a
-  stored null, so queries like `deletedAt: null` would miss new documents. Every create therefore
-  writes null for optional fields it doesn't set (nested creates included), and `normalize.ts`
-  backfills documents that predate a new field.
-- **MongoDB stand-ins** for Postgres features: "skip duplicates" inserts filter existing rows first;
-  per-key locks use the `Lock` collection (`src/lib/lock.ts`).
+- **Database:** a plain MongoDB server, used through the official `mongodb` Node.js driver
+  (`packages/db/src/index.ts`) — no ORM, no replica set, no transactions. `db()` opens one shared
+  client on first use (so builds and imports work without a database); `col.leads()`,
+  `col.interactions()`… are typed collections whose names match the documents already stored
+  (`Lead`, `Interaction`, …). Document shapes are in `packages/db/src/types.ts`.
+- **Ids** are strings in `_id` (`newId()`, 25 characters, like the ids already stored); foreign keys are
+  plain strings. Pages and components use `id` (`withId()` maps it).
+- **Indexes** are created by `ensureIndexes()` (`npm run db:setup`, also run by `npm run start:all`):
+  unique ones keep a user's email, stage keys, tag names, custom-field keys, a lead's social platform
+  and lead–tag links unique; the rest speed up the lead list and timeline. There are no migrations.
+- **Without transactions** every change is a single atomic write, or a short sequence whose
+  half-finished state is harmless (e.g. a lead is inserted before its timeline note). Where two
+  requests could race, the write itself decides: a stage change only logs a timeline entry if it
+  actually moved the lead, a duplicate tag link is rejected by its unique index, and first-run setup
+  inserts a one-time `Lock` document that only one request can create.
+- **Empty values** are stored as `null` (`newLead()` / `newInteraction()` fill every field), and
+  `{ field: null }` also matches documents that don't have the field.
 
 ---
 
@@ -98,8 +100,8 @@ Leads-CMS/
 
 **First run.** If no user exists, `/login` redirects to `/setup`. Setup creates the owner
 account (bcrypt-hashed password), default settings and the 8 default pipeline stages, then signs
-you in. `/setup` disables itself once an owner exists; the account is created under a lock
-(`lockedTransaction` + `takeLock`, `src/lib/lock.ts`) with a re-check, so two simultaneous setups can't both create an owner. If
+you in. `/setup` disables itself once an owner exists; it first inserts a one-time `Lock` document
+(only one request can) and re-checks, so two simultaneous setups can't both create an owner. If
 `SETUP_TOKEN` is set, `/setup` asks for it (compared in constant time) — use it on a public server so
 nobody else can claim the owner account first. (Alternatively `npm run db:seed` creates the owner from
 `SEED_OWNER_*` plus 20 sample leads.)
@@ -227,15 +229,15 @@ effects (`leads/actions.ts → logInteraction`):
 | `leads/query.ts`, `service.ts`, `export.ts`, `schemas.ts` | list filters, stage changes, timeline writes, exports, form validation |
 | `dnc.ts` | do-not-contact matching |
 | `backup.ts`, `backup-crypto.ts` | backups |
-| `lock.ts` | MongoDB locks |
+| `leads/relations.ts` | bulk loading of stages, tags and social links for a list of leads |
 | `rate-limit.ts`, `http.ts`, `safe-href.ts`, `errors.ts` | login throttling, same-origin checks, safe links, user-facing errors |
 
 ---
 
 ## 8. The database at a glance
 
-MongoDB database `leadflow`, defined in `packages/db/prisma/schema.prisma` (one collection per
-model). Every user-owned collection carries `userId`, and almost every one has `createdAt` / `updatedAt`.
+MongoDB database `leadflow`, document shapes in `packages/db/src/types.ts` (one collection per
+type). Every user-owned collection carries `userId`, and almost every one has `createdAt` / `updatedAt`.
 
 | Group | Collections |
 |---|---|
@@ -264,9 +266,9 @@ model). Every user-owned collection carries `userId`, and almost every one has `
 
 | Task | Command |
 |---|---|
-| Database | MongoDB service (replica set `rs0`; one-time setup in README), or `npm run mongo` (:27018) |
-| Everything (dev) | `npm run start:all` (`mongo.mjs` + `next dev`) |
+| Database | the MongoDB Windows service on :27017 (nothing to configure) |
+| Everything (dev) | `npm run start:all` (`db:setup` + `next dev`) |
 | Web only | `npm run dev` |
 | Production build | `npm run build`, then `npm run start:prod` |
-| Schema / seed | `npm run db:push` · `npm run db:seed` |
+| Indexes / seed | `npm run db:setup` · `npm run db:seed` |
 | Checks | `npm run lint` · `npm run typecheck` · `npm test` (Vitest) |

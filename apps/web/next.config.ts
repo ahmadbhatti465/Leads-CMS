@@ -1,7 +1,7 @@
 import path from "node:path";
 import type { NextConfig } from "next";
 
-// One .env at the repo root is shared by the web app and Prisma.
+// One .env at the repo root is shared by the web app and the db scripts.
 // The npm scripts load it with scripts/with-env.mjs.
 const repoRoot = path.resolve(import.meta.dirname, "../..");
 

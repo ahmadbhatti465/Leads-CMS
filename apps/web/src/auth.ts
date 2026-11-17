@@ -2,7 +2,7 @@ import NextAuth, { CredentialsSignin } from "next-auth";
 import Credentials from "next-auth/providers/credentials";
 import bcrypt from "bcryptjs";
 import { z } from "zod";
-import { prisma } from "@leadflow/db";
+import { col } from "@leadflow/db";
 import { clientIp, FailureLimiter } from "@/lib/rate-limit";
 
 const credentialsSchema = z.object({
@@ -39,7 +39,7 @@ export const { handlers, auth, signIn, signOut } = NextAuth({
         const email = parsed.data.email;
         const accountKey = `${email}|${ip}`;
         if (byAccountAndIp.blocked(accountKey) || byIp.blocked(ip)) throw new TooManyAttempts();
-        const user = await prisma.user.findUnique({ where: { email } });
+        const user = await col.users().findOne({ email });
         // Compare against a dummy hash when the user is unknown so timing doesn't leak which emails exist.
         const ok = await bcrypt.compare(
           parsed.data.password,
@@ -51,7 +51,7 @@ export const { handlers, auth, signIn, signOut } = NextAuth({
           throw new InvalidLogin();
         }
         byAccountAndIp.reset(accountKey);
-        return { id: user.id, email: user.email, name: user.name, sessionVersion: user.sessionVersion };
+        return { id: user._id, email: user.email, name: user.name, sessionVersion: user.sessionVersion };
       },
     }),
   ],

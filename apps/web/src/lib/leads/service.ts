@@ -1,10 +1,8 @@
 import "server-only";
-import { prisma, type Prisma, type SocialPlatform, type InteractionType, type Direction } from "@leadflow/db";
+import { col, newId, newInteraction, stamp, type Direction, type InteractionType, type SocialPlatform } from "@leadflow/db";
 import { SOCIAL_FIELDS } from "./fields";
 import { domainOf, firstNameOf, normalizeCountry, normalizeEmail, normalizePhone, normalizeUrl } from "./normalize";
 import type { LeadFormValues } from "./schemas";
-
-type Tx = Prisma.TransactionClient;
 
 /** Normalizes the manual lead form into DB columns. Returns field errors for bad email/phone/URLs. */
 export function leadDataFromForm(v: LeadFormValues, defaultCountry: string) {
@@ -47,69 +45,62 @@ export function leadDataFromForm(v: LeadFormValues, defaultCountry: string) {
 }
 
 /** Replaces a lead's social links with the given set. */
-export async function syncSocials(tx: Tx, leadId: string, socials: Partial<Record<SocialPlatform, string>>) {
+export async function syncSocials(leadId: string, socials: Partial<Record<SocialPlatform, string>>) {
   const platforms = Object.keys(socials) as SocialPlatform[];
-  await tx.leadSocial.deleteMany({ where: { leadId, platform: { notIn: platforms } } });
+  await col.socials().deleteMany({ leadId, platform: { $nin: platforms } });
   for (const platform of platforms) {
-    const url = socials[platform]!;
-    await tx.leadSocial.upsert({
-      where: { leadId_platform: { leadId, platform } },
-      update: { url },
-      create: { leadId, platform, url },
-    });
+    const now = new Date();
+    await col.socials().updateOne(
+      { leadId, platform },
+      { $set: { url: socials[platform]!, updatedAt: now }, $setOnInsert: { _id: newId(), leadId, platform, createdAt: now } },
+      { upsert: true },
+    );
   }
 }
 
 /** Adds social links the lead doesn't have yet (used by import merges). */
-export async function addMissingSocials(tx: Tx, leadId: string, socials: Partial<Record<SocialPlatform, string>>) {
+export async function addMissingSocials(leadId: string, socials: Partial<Record<SocialPlatform, string>>) {
   for (const [platform, url] of Object.entries(socials) as [SocialPlatform, string][]) {
-    await tx.leadSocial.upsert({
-      where: { leadId_platform: { leadId, platform } },
-      update: {},
-      create: { leadId, platform, url },
-    });
+    await col.socials().updateOne({ leadId, platform }, { $setOnInsert: { ...stamp(), leadId, platform, url } }, { upsert: true });
   }
 }
 
 /** Throws if the lead doesn't belong to the user (or is deleted). */
 export async function assertLeadOwner(userId: string, leadId: string) {
-  const lead = await prisma.lead.findFirst({ where: { id: leadId, userId, deletedAt: null }, select: { id: true, stageId: true } });
+  const lead = await col.leads().findOne({ _id: leadId, userId, deletedAt: null }, { projection: { stageId: 1 } });
   if (!lead) throw new Error("Lead not found");
   return lead;
 }
 
 /** Moves a lead to a stage and records the change on its timeline. */
-export async function changeStage(tx: Tx, userId: string, leadId: string, toStageId: string | null, reason?: string) {
-  const lead = await tx.lead.findFirstOrThrow({
-    where: { id: leadId, userId },
-    select: { stageId: true, stage: { select: { name: true } } },
-  });
-  if (lead.stageId === toStageId) return false;
-  const to = toStageId
-    ? await tx.pipelineStage.findFirstOrThrow({ where: { id: toStageId, userId }, select: { name: true } })
-    : null;
-  await tx.lead.update({ where: { id: leadId }, data: { stageId: toStageId } });
-  await tx.interaction.create({
-    data: {
-      leadId,
-      type: "STAGE_CHANGE",
-      direction: "NONE",
-      outcome: `${lead.stage?.name ?? "No stage"} → ${to?.name ?? "No stage"}`,
-      body: reason,
-    },
-  });
+export async function changeStage(userId: string, leadId: string, toStageId: string | null, reason?: string) {
+  const lead = await col.leads().findOne({ _id: leadId, userId }, { projection: { stageId: 1 } });
+  if (!lead) throw new Error("Lead not found");
+  if ((lead.stageId ?? null) === toStageId) return false;
+  const [from, to] = await Promise.all([
+    lead.stageId ? col.stages().findOne({ _id: lead.stageId }, { projection: { name: 1 } }) : null,
+    toStageId ? col.stages().findOne({ _id: toStageId, userId }, { projection: { name: 1 } }) : null,
+  ]);
+  if (toStageId && !to) throw new Error("Unknown stage");
+  // Only the request that actually moves the lead writes the timeline entry.
+  const moved = await col.leads().updateOne({ _id: leadId, stageId: lead.stageId ?? null }, { $set: { stageId: toStageId, updatedAt: new Date() } });
+  if (!moved.modifiedCount) return false;
+  await col.interactions().insertOne(
+    newInteraction({ leadId, type: "STAGE_CHANGE", outcome: `${from?.name ?? "No stage"} → ${to?.name ?? "No stage"}`, body: reason ?? null }),
+  );
   return true;
 }
 
 /** Moves a lead to the stage with this key (e.g. "contacted") unless it's already further along. */
-export async function advanceStageTo(tx: Tx, userId: string, leadId: string, key: string) {
+export async function advanceStageTo(userId: string, leadId: string, key: string) {
   const [lead, target] = await Promise.all([
-    tx.lead.findFirstOrThrow({ where: { id: leadId, userId }, select: { stage: { select: { order: true, isWon: true, isLost: true } } } }),
-    tx.pipelineStage.findUnique({ where: { userId_key: { userId, key } } }),
+    col.leads().findOne({ _id: leadId, userId }, { projection: { stageId: 1 } }),
+    col.stages().findOne({ userId, key }),
   ]);
-  if (!target) return;
-  if (lead.stage && (lead.stage.order >= target.order || lead.stage.isWon || lead.stage.isLost)) return;
-  await changeStage(tx, userId, leadId, target.id);
+  if (!lead || !target) return;
+  const current = lead.stageId ? await col.stages().findOne({ _id: lead.stageId }) : null;
+  if (current && (current.order >= target.order || current.isWon || current.isLost)) return;
+  await changeStage(userId, leadId, target._id);
 }
 
 export type NewInteraction = {
@@ -121,18 +112,18 @@ export type NewInteraction = {
   platform?: string | null;
   url?: string | null;
   occurredAt?: Date;
-  meta?: Prisma.InputJsonValue;
+  meta?: Record<string, unknown>;
 };
 
 /** Records an interaction and keeps lastContactedAt in sync for outbound touches. */
-export async function addInteraction(tx: Tx, leadId: string, i: NewInteraction) {
-  const occurredAt = i.occurredAt ?? new Date();
-  const row = await tx.interaction.create({ data: { leadId, ...i, occurredAt } });
+export async function addInteraction(leadId: string, i: NewInteraction) {
+  const row = newInteraction({ leadId, ...i, occurredAt: i.occurredAt ?? new Date() });
+  await col.interactions().insertOne(row);
   if (i.direction === "OUT" && ["EMAIL", "CALL", "LOOM", "DM"].includes(i.type)) {
-    await tx.lead.updateMany({
-      where: { id: leadId, OR: [{ lastContactedAt: null }, { lastContactedAt: { lt: occurredAt } }] },
-      data: { lastContactedAt: occurredAt },
-    });
+    await col.leads().updateOne(
+      { _id: leadId, $or: [{ lastContactedAt: null }, { lastContactedAt: { $lt: row.occurredAt } }] },
+      { $set: { lastContactedAt: row.occurredAt } },
+    );
   }
   return row;
 }

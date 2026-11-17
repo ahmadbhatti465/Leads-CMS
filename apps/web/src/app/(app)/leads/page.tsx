@@ -1,10 +1,11 @@
 import type { Metadata } from "next";
 import Link from "next/link";
 import { Plus, Upload } from "lucide-react";
-import { prisma } from "@leadflow/db";
+import { col } from "@leadflow/db";
 import { PageHeader } from "@/components/app-shell/shell";
 import { Button } from "@/components/ui/button";
-import { buildLeadOrderBy, buildLeadWhere, parseLeadFilters } from "@/lib/leads/query";
+import { buildLeadOrderBy, leadListFilter, parseLeadFilters } from "@/lib/leads/query";
+import { stagesById, tagsByLead } from "@/lib/leads/relations";
 import { getSettings, requireUserId } from "@/lib/session";
 import { LeadsTable, type LeadRow } from "./leads-table";
 
@@ -16,57 +17,47 @@ export default async function LeadsPage({ searchParams }: PageProps<"/leads">) {
   const userId = await requireUserId();
   const settings = await getSettings(userId);
   const filters = parseLeadFilters(await searchParams);
-  const where = buildLeadWhere(userId, filters, settings.timezone);
+  const where = await leadListFilter(userId, filters, settings.timezone);
   const page = filters.page ?? 1;
 
-  const [total, leads, stages, tags, niches, countries] = await Promise.all([
-    prisma.lead.count({ where }),
-    prisma.lead.findMany({
-      where,
-      orderBy: buildLeadOrderBy(filters),
-      skip: (page - 1) * PAGE_SIZE,
-      take: PAGE_SIZE,
-      select: {
-        id: true,
-        name: true,
-        company: true,
-        email: true,
-        phone: true,
-        website: true,
-        websiteDomain: true,
-        niche: true,
-        country: true,
-        city: true,
-        lastContactedAt: true,
-        nextFollowUpAt: true,
-        createdAt: true,
-        stage: { select: { id: true, name: true, color: true } },
-        tags: { select: { tag: { select: { id: true, name: true, color: true } } } },
-      },
-    }),
-    prisma.pipelineStage.findMany({ where: { userId }, orderBy: { order: "asc" }, select: { id: true, name: true, color: true } }),
-    prisma.tag.findMany({ where: { userId }, orderBy: { name: "asc" }, select: { id: true, name: true, color: true } }),
-    prisma.lead.findMany({
-      where: { userId, deletedAt: null, niche: { not: null } },
-      distinct: ["niche"],
-      select: { niche: true },
-      orderBy: { niche: "asc" },
-    }),
-    prisma.lead.findMany({
-      where: { userId, deletedAt: null, country: { not: null } },
-      distinct: ["country"],
-      select: { country: true },
-      orderBy: { country: "asc" },
-    }),
+  const [total, leads, stageMap, tags, niches, countries] = await Promise.all([
+    col.leads().countDocuments(where),
+    col
+      .leads()
+      .find(where)
+      .sort(buildLeadOrderBy(filters))
+      .skip((page - 1) * PAGE_SIZE)
+      .limit(PAGE_SIZE)
+      .toArray(),
+    stagesById(userId),
+    col.tags().find({ userId }).sort({ name: 1 }).toArray(),
+    col.leads().distinct("niche", { userId, deletedAt: null, niche: { $ne: null } }),
+    col.leads().distinct("country", { userId, deletedAt: null, country: { $ne: null } }),
   ]);
+  const leadTags = await tagsByLead(leads.map((l) => l._id));
+  const stages = [...stageMap.values()].sort((a, b) => a.order - b.order);
+  const option = (o: { _id: string; name: string; color: string }) => ({ id: o._id, name: o.name, color: o.color });
 
-  const rows: LeadRow[] = leads.map((l) => ({
-    ...l,
-    lastContactedAt: l.lastContactedAt?.toISOString() ?? null,
-    nextFollowUpAt: l.nextFollowUpAt?.toISOString() ?? null,
-    createdAt: l.createdAt.toISOString(),
-    tags: l.tags.map((t) => t.tag),
-  }));
+  const rows: LeadRow[] = leads.map((l) => {
+    const stage = l.stageId ? stageMap.get(l.stageId) : undefined;
+    return {
+      id: l._id,
+      name: l.name,
+      company: l.company,
+      email: l.email,
+      phone: l.phone,
+      website: l.website,
+      websiteDomain: l.websiteDomain,
+      niche: l.niche,
+      country: l.country,
+      city: l.city,
+      lastContactedAt: l.lastContactedAt?.toISOString() ?? null,
+      nextFollowUpAt: l.nextFollowUpAt?.toISOString() ?? null,
+      createdAt: l.createdAt.toISOString(),
+      stage: stage ? option(stage) : null,
+      tags: (leadTags.get(l._id) ?? []).map(option),
+    };
+  });
 
   return (
     <>
@@ -94,10 +85,10 @@ export default async function LeadsPage({ searchParams }: PageProps<"/leads">) {
         page={page}
         pageSize={PAGE_SIZE}
         timezone={settings.timezone}
-        stages={stages}
-        tags={tags}
-        niches={niches.map((n) => n.niche!)}
-        countries={countries.map((c) => c.country!)}
+        stages={stages.map(option)}
+        tags={tags.map(option)}
+        niches={(niches as string[]).sort((a, b) => a.localeCompare(b))}
+        countries={(countries as string[]).sort((a, b) => a.localeCompare(b))}
       />
     </>
   );

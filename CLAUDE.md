@@ -21,15 +21,15 @@ end to end.
 | Path | What |
 |---|---|
 | `apps/web` | Next.js 16 App Router app (`src/app`), business logic (`src/lib`), UI (`src/components`, shadcn-style on Radix in `components/ui`) |
-| `packages/db` | Prisma 6 schema for MongoDB, seed, `normalize.ts`, lazy shared client (`@leadflow/db`) |
-| `scripts/` | `with-env.mjs` (loads root `.env`), `mongo.mjs` (user-owned replica set on :27018, no admin needed), `decrypt-backup.mjs` |
+| `packages/db` | MongoDB access with the official driver: document types (`src/types.ts`), typed collections `col.*`, `ensureIndexes()`, seed (`@leadflow/db`) |
+| `scripts/` | `with-env.mjs` (loads root `.env`), `decrypt-backup.mjs` |
 
 ## Run & check
 
 ```bash
-# MongoDB runs as a local service (replica set rs0, see README). No Docker.
-npm run start:all          # mongo (:27018) + web dev server → http://localhost:3000
-npm run dev                # web only (MongoDB already running)
+# MongoDB runs as a plain local service on :27017 (no replica set). No Docker.
+npm run start:all          # db:setup (indexes) + web dev server → http://localhost:3000
+npm run dev                # web only
 
 npm run typecheck && npm run lint && npm test   # must all pass before you finish a change
 ```
@@ -45,18 +45,18 @@ a non-TTY shell).
   then `revalidatePath`.
 - **Every query is scoped by `userId`.** Leads use soft delete (`deletedAt`).
 - Shared logic goes in `src/lib`; files that must not reach the browser `import "server-only"`.
-- Timeline writes go through `addInteraction` / `changeStage` in `src/lib/leads/service.ts`
-  (both take a Prisma transaction).
-- **MongoDB rules** (Prisma 6 MongoDB connector):
-  - No raw SQL, `skipDuplicates`, `nulls: "last"` sorting or filters on paths inside Json fields (use
-    `findRaw` with a native filter if you ever need one); drop existing rows yourself before
-    `createMany`; aggregate in TypeScript.
-  - `{ field: null }` only matches a *stored* null. The client extension in `packages/db/src/nulls.ts`
-    writes null for unset optional fields on every create; after adding an optional field run
-    `npm run db:push` (it also backfills existing documents).
-  - Serialize work with `lockedTransaction()` + `takeLock(tx, key)` from `src/lib/lock.ts` (MongoDB has no
-    advisory locks; a write conflict on the `Lock` document makes the loser retry).
-  - Every id is a cuid string stored as `_id`; foreign keys are plain strings.
+- Timeline writes go through `addInteraction` / `changeStage` in `src/lib/leads/service.ts`.
+- **Database rules** (official `mongodb` driver, no ORM):
+  - Use the typed collections from `@leadflow/db` (`col.leads()`, `col.interactions()`…). Ids are strings
+    in `_id` (`newId()` / `stamp()` give a new id and timestamps); foreign keys are plain strings. Pages
+    and components use `id` — map with `withId()`.
+  - No transactions (they'd need a replica set): keep each change a single atomic write, or order the
+    writes so a half-finished step is harmless. Uniqueness comes from the indexes in `ensureIndexes()`;
+    catch `isDuplicateKey(err)`.
+  - Create documents with every field set (`newLead()`, `newInteraction()`, or all fields spelled out);
+    store `null` for empty optional fields. `{ field: null }` also matches documents without the field.
+  - Joins are explicit: load related rows in bulk (`src/lib/leads/relations.ts`), never one query per row.
+  - Search with `$regex` on `escapeRegex(text)`; aggregate with `.aggregate()` or in TypeScript.
 - Dates shown to the user: format on the server with `formatDate(date, tz)` from `src/lib/time.ts`
   to avoid hydration mismatches.
 - Keep comments sparse and explanatory (why, not what), matching the existing code.
@@ -64,8 +64,8 @@ a non-TTY shell).
 ## Environment gotchas (Windows dev box)
 
 - Use `127.0.0.1`, not `localhost`, in `DATABASE_URL` (IPv6 stall).
-- **Schema changes:** edit `schema.prisma`, then `npm run db:push` (MongoDB has no migrations; this
-  creates indexes, regenerates the client and runs `prisma/normalize.ts`).
+- **New fields:** add them to `packages/db/src/types.ts` and to the factories that create documents;
+  older documents simply lack the field (read it with a fallback). New indexes go in `ensureIndexes()`.
 - `mongosh` is at `%LOCALAPPDATA%\Programs\mongosh\mongosh.exe` and `mongodump` in
   `C:\Program Files\MongoDB\Tools\100\bin` (may not be on PATH in older shells).
 - Root `.env` is loaded by `scripts/with-env.mjs` (Next ignores it; don't reintroduce dotenv-cli).

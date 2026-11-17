@@ -2,7 +2,7 @@
 
 import { revalidatePath } from "next/cache";
 import { z } from "zod";
-import { prisma, type InteractionType } from "@leadflow/db";
+import { col, isDuplicateKey, newLead, stamp, type InteractionType } from "@leadflow/db";
 import { fail, firstIssue, type ActionResult } from "@/lib/action-result";
 import { leadFormSchema, logInteractionSchema, type LeadFormInput, type LogInteractionInput } from "@/lib/leads/schemas";
 import {
@@ -35,22 +35,23 @@ export async function saveLead(id: string | null, input: LeadFormInput): Promise
   if (Object.keys(errors).length) return fail(Object.values(errors)[0], errors);
 
   const stageId = parsed.data.stageId || null;
-  if (stageId && !(await prisma.pipelineStage.findFirst({ where: { id: stageId, userId } }))) return fail("Unknown stage");
+  if (stageId && !(await col.stages().findOne({ _id: stageId, userId }))) return fail("Unknown stage");
   const nextFollowUpAt = parsed.data.nextFollowUpAt ? zonedToUtc(parsed.data.nextFollowUpAt, settings.timezone) : null;
 
-  const leadId = await prisma.$transaction(async (tx) => {
-    if (id) {
-      await assertLeadOwner(userId, id);
-      await tx.lead.update({ where: { id }, data: { ...data, nextFollowUpAt } });
-      if (stageId !== undefined) await changeStage(tx, userId, id, stageId);
-      await syncSocials(tx, id, socials);
-      return id;
-    }
-    const lead = await tx.lead.create({ data: { ...data, userId, stageId, nextFollowUpAt } });
-    await syncSocials(tx, lead.id, socials);
-    await addInteraction(tx, lead.id, { type: "NOTE", direction: "NONE", body: "Lead added manually" });
-    return lead.id;
-  });
+  let leadId: string;
+  if (id) {
+    await assertLeadOwner(userId, id);
+    await col.leads().updateOne({ _id: id, userId }, { $set: { ...data, nextFollowUpAt, updatedAt: new Date() } });
+    await changeStage(userId, id, stageId);
+    await syncSocials(id, socials);
+    leadId = id;
+  } else {
+    const lead = newLead({ ...data, userId, stageId, nextFollowUpAt });
+    await col.leads().insertOne(lead);
+    await syncSocials(lead._id, socials);
+    await addInteraction(lead._id, { type: "NOTE", direction: "NONE", body: "Lead added manually" });
+    leadId = lead._id;
+  }
 
   revalidateLeads(leadId);
   return { ok: true, message: id ? "Lead updated" : "Lead added", data: { id: leadId } };
@@ -61,17 +62,16 @@ export async function deleteLeads(leadIds: string[]): Promise<ActionResult> {
   const userId = await requireUserId();
   const parsed = ids.safeParse(leadIds);
   if (!parsed.success) return fail("Nothing selected");
-  const { count } = await prisma.lead.updateMany({
-    where: { id: { in: parsed.data }, userId, deletedAt: null },
-    data: { deletedAt: new Date() },
-  });
+  const { modifiedCount: count } = await col
+    .leads()
+    .updateMany({ _id: { $in: parsed.data }, userId, deletedAt: null }, { $set: { deletedAt: new Date(), updatedAt: new Date() } });
   revalidateLeads();
   return { ok: true, message: `Deleted ${count} lead${count === 1 ? "" : "s"}` };
 }
 
 export async function restoreLead(leadId: string): Promise<ActionResult> {
   const userId = await requireUserId();
-  await prisma.lead.updateMany({ where: { id: leadId, userId }, data: { deletedAt: null } });
+  await col.leads().updateOne({ _id: leadId, userId }, { $set: { deletedAt: null, updatedAt: new Date() } });
   revalidateLeads(leadId);
   return { ok: true, message: "Lead restored" };
 }
@@ -84,12 +84,10 @@ export async function bulkSetStage(leadIds: string[], stageId: string): Promise<
   if (!parsed.success) return fail("Nothing selected");
   if (typeof stageId !== "string") return fail("Unknown stage");
   let moved = 0;
-  await prisma.$transaction(
-    async (tx) => {
-      for (const id of parsed.data) if (await changeStage(tx, userId, id, stageId || null)) moved++;
-    },
-    { timeout: 60_000 },
-  );
+  if (stageId && !(await col.stages().findOne({ _id: stageId, userId }))) return fail("Unknown stage");
+  for (const id of parsed.data) {
+    if (await changeStage(userId, id, stageId || null).catch(() => false)) moved++;
+  }
   revalidateLeads();
   return { ok: true, message: `Moved ${moved} lead${moved === 1 ? "" : "s"}` };
 }
@@ -111,15 +109,24 @@ export async function moveLead(leadId: string, stageId: string, prevOrder: numbe
         : nextOrder != null
           ? nextOrder - 1
           : 0;
-  await prisma.$transaction(async (tx) => {
-    await changeStage(tx, userId, leadId, stageId);
-    await tx.lead.update({ where: { id: leadId }, data: { stageOrder } });
-  });
+  await changeStage(userId, leadId, stageId);
+  await col.leads().updateOne({ _id: leadId, userId }, { $set: { stageOrder, updatedAt: new Date() } });
   revalidateLeads(leadId);
   return { ok: true };
 }
 
 // ───────────── Tags ─────────────
+
+/** Links tags to leads; links that already exist are skipped (the unique index rejects them). */
+async function addTags(leadIds: string[], tagIds: string[]) {
+  const docs = leadIds.flatMap((leadId) => tagIds.map((tagId) => ({ _id: stamp()._id, leadId, tagId, createdAt: new Date() })));
+  if (!docs.length) return;
+  try {
+    await col.leadTags().insertMany(docs, { ordered: false });
+  } catch (err) {
+    if (!isDuplicateKey(err)) throw err;
+  }
+}
 
 const tagSchema = z.object({
   name: z.string().trim().min(1, "Tag name required").max(40),
@@ -130,14 +137,11 @@ export async function createTag(input: { name: string; color?: string }): Promis
   const userId = await requireUserId();
   const parsed = tagSchema.safeParse(input);
   if (!parsed.success) return firstIssue(parsed.error);
-  const tag = await prisma.tag.upsert({
-    where: { userId_name: { userId, name: parsed.data.name } },
-    update: {},
-    create: { userId, ...parsed.data },
-    select: { id: true, name: true, color: true },
-  });
+  const tag = await col
+    .tags()
+    .findOneAndUpdate({ userId, name: parsed.data.name }, { $setOnInsert: { ...stamp(), userId, ...parsed.data } }, { upsert: true, returnDocument: "after" });
   revalidatePath("/settings/tags");
-  return { ok: true, data: tag };
+  return { ok: true, data: { id: tag!._id, name: tag!.name, color: tag!.color } };
 }
 
 export async function bulkTag(leadIds: string[], tagId: string, mode: "add" | "remove"): Promise<ActionResult> {
@@ -145,19 +149,11 @@ export async function bulkTag(leadIds: string[], tagId: string, mode: "add" | "r
   const parsed = ids.safeParse(leadIds);
   if (!parsed.success) return fail("Nothing selected");
   if (typeof tagId !== "string" || (mode !== "add" && mode !== "remove")) return fail("Unknown tag");
-  const tag = await prisma.tag.findFirst({ where: { id: tagId, userId } });
+  const tag = await col.tags().findOne({ _id: tagId, userId });
   if (!tag) return fail("Unknown tag");
-  const owned = await prisma.lead.findMany({ where: { id: { in: parsed.data }, userId }, select: { id: true } });
-  if (mode === "add") {
-    // No skipDuplicates on MongoDB: leave out leads that already have the tag.
-    const tagged = new Set(
-      (await prisma.leadTag.findMany({ where: { tagId, leadId: { in: owned.map((l) => l.id) } }, select: { leadId: true } })).map((t) => t.leadId),
-    );
-    const add = owned.filter((l) => !tagged.has(l.id));
-    if (add.length) await prisma.leadTag.createMany({ data: add.map((l) => ({ leadId: l.id, tagId })) });
-  } else {
-    await prisma.leadTag.deleteMany({ where: { tagId, leadId: { in: owned.map((l) => l.id) } } });
-  }
+  const owned = (await col.leads().find({ _id: { $in: parsed.data }, userId }, { projection: { _id: 1 } }).toArray()).map((l) => l._id);
+  if (mode === "add") await addTags(owned, [tagId]);
+  else await col.leadTags().deleteMany({ tagId, leadId: { $in: owned } });
   revalidateLeads();
   return { ok: true, message: `${mode === "add" ? "Tagged" : "Untagged"} ${owned.length} lead${owned.length === 1 ? "" : "s"}` };
 }
@@ -168,13 +164,9 @@ export async function setLeadTags(leadId: string, tagIds: string[]): Promise<Act
   if (!parsedTags.success) return fail("Invalid tags");
   tagIds = parsedTags.data;
   await assertLeadOwner(userId, leadId);
-  const valid = await prisma.tag.findMany({ where: { userId, id: { in: tagIds } }, select: { id: true } });
-  const current = new Set((await prisma.leadTag.findMany({ where: { leadId }, select: { tagId: true } })).map((t) => t.tagId));
-  const add = valid.filter((t) => !current.has(t.id));
-  await prisma.$transaction([
-    prisma.leadTag.deleteMany({ where: { leadId, tagId: { notIn: valid.map((t) => t.id) } } }),
-    prisma.leadTag.createMany({ data: add.map((t) => ({ leadId, tagId: t.id })) }),
-  ]);
+  const valid = (await col.tags().find({ userId, _id: { $in: tagIds } }, { projection: { _id: 1 } }).toArray()).map((t) => t._id);
+  await col.leadTags().deleteMany({ leadId, tagId: { $nin: valid } });
+  await addTags([leadId], valid);
   revalidateLeads(leadId);
   return { ok: true };
 }
@@ -209,12 +201,12 @@ export async function logInteraction(input: LogInteractionInput): Promise<Action
   if (v.kind === "loom" && !v.url) return fail("Add the Loom link");
   if (v.kind === "meeting" && !v.meetingAt) return fail("Pick the meeting date and time");
 
-  const result = await prisma.$transaction(async (tx) => {
+  const result = await (async () => {
     if (v.kind === "meeting") {
       const startsAt = zonedToUtc(v.meetingAt!, timezone);
       if (!startsAt) throw new Error("Invalid meeting time");
-      await tx.meeting.create({ data: { leadId: v.leadId, startsAt, location: v.url || null, notes: v.body || null } });
-      const row = await addInteraction(tx, v.leadId, {
+      await col.meetings().insertOne({ ...stamp(), leadId: v.leadId, startsAt, durationMin: 30, location: v.url || null, notes: v.body || null });
+      const row = await addInteraction(v.leadId, {
         type: "MEETING",
         direction: "NONE",
         body: v.body || null,
@@ -222,11 +214,11 @@ export async function logInteraction(input: LogInteractionInput): Promise<Action
         outcome: `Meeting scheduled`,
         meta: { startsAt: startsAt.toISOString() },
       });
-      await advanceStageTo(tx, userId, v.leadId, "call_booked");
-      return { interactionId: row.id };
+      await advanceStageTo(userId, v.leadId, "call_booked");
+      return { interactionId: row._id };
     }
 
-    const row = await addInteraction(tx, v.leadId, {
+    const row = await addInteraction(v.leadId, {
       type: base.type,
       direction,
       subject: v.subject || null,
@@ -237,18 +229,16 @@ export async function logInteraction(input: LogInteractionInput): Promise<Action
       occurredAt,
     });
 
-    if (direction === "OUT" && base.type !== "NOTE") await advanceStageTo(tx, userId, v.leadId, "contacted");
-    if (direction === "IN") await advanceStageTo(tx, userId, v.leadId, "replied");
-    if (v.kind === "call" && v.outcome === "Meeting booked") await advanceStageTo(tx, userId, v.leadId, "call_booked");
+    if (direction === "OUT" && base.type !== "NOTE") await advanceStageTo(userId, v.leadId, "contacted");
+    if (direction === "IN") await advanceStageTo(userId, v.leadId, "replied");
+    if (v.kind === "call" && v.outcome === "Meeting booked") await advanceStageTo(userId, v.leadId, "call_booked");
 
     if (v.nextFollowUpAt !== undefined) {
-      await tx.lead.update({
-        where: { id: v.leadId },
-        data: { nextFollowUpAt: v.nextFollowUpAt ? zonedToUtc(v.nextFollowUpAt, timezone) : null },
-      });
+      const nextFollowUpAt = v.nextFollowUpAt ? zonedToUtc(v.nextFollowUpAt, timezone) : null;
+      await col.leads().updateOne({ _id: v.leadId, userId }, { $set: { nextFollowUpAt, updatedAt: new Date() } });
     }
-    return { interactionId: row.id };
-  });
+    return { interactionId: row._id };
+  })();
 
   revalidateLeads(v.leadId);
   return {
@@ -260,12 +250,9 @@ export async function logInteraction(input: LogInteractionInput): Promise<Action
 
 export async function deleteInteraction(interactionId: string): Promise<ActionResult> {
   const userId = await requireUserId();
-  const row = await prisma.interaction.findFirst({
-    where: { id: interactionId, lead: { userId } },
-    select: { leadId: true },
-  });
-  if (!row) return fail("Not found");
-  await prisma.interaction.delete({ where: { id: interactionId } });
+  const row = await col.interactions().findOne({ _id: interactionId }, { projection: { leadId: 1 } });
+  if (!row || !(await col.leads().findOne({ _id: row.leadId, userId }, { projection: { _id: 1 } }))) return fail("Not found");
+  await col.interactions().deleteOne({ _id: interactionId });
   revalidateLeads(row.leadId);
   return { ok: true, message: "Removed from timeline" };
 }
@@ -276,7 +263,7 @@ export async function setFollowUp(leadId: string, date: string | null): Promise<
   const { timezone } = await getSettings(userId);
   const at = date ? zonedToUtc(date, timezone) : null;
   if (date && !at) return fail("Invalid date");
-  await prisma.lead.update({ where: { id: leadId }, data: { nextFollowUpAt: at } });
+  await col.leads().updateOne({ _id: leadId, userId }, { $set: { nextFollowUpAt: at, updatedAt: new Date() } });
   revalidateLeads(leadId);
   return { ok: true, message: at ? "Follow-up date set" : "Follow-up cleared" };
 }

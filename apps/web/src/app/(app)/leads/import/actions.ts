@@ -2,7 +2,7 @@
 
 import { revalidatePath } from "next/cache";
 import { z } from "zod";
-import { prisma, type Prisma, type SocialPlatform } from "@leadflow/db";
+import { col, isDuplicateKey, newLead, stamp, type LeadDoc, type SocialPlatform } from "@leadflow/db";
 import { fail, firstIssue, type ActionResult } from "@/lib/action-result";
 import { mergeLead, type ExistingLead, type LeadDraft } from "@/lib/leads/import";
 import { domainOf, firstNameOf, normalizeCountry, normalizeEmail, normalizePhone, normalizeUrl } from "@/lib/leads/normalize";
@@ -22,18 +22,22 @@ export async function findExistingMatches(keys: {
   const phones = list.parse(keys.phones);
   const domains = list.parse(keys.domains);
   if (!emails.length && !phones.length && !domains.length) return [];
-  return prisma.lead.findMany({
-    where: {
-      userId,
-      deletedAt: null,
-      OR: [
-        ...(emails.length ? [{ email: { in: emails } }] : []),
-        ...(phones.length ? [{ phone: { in: phones } }] : []),
-        ...(domains.length ? [{ websiteDomain: { in: domains } }] : []),
-      ],
-    },
-    select: { id: true, name: true, email: true, phone: true, websiteDomain: true },
-  });
+  const found = await col
+    .leads()
+    .find(
+      {
+        userId,
+        deletedAt: null,
+        $or: [
+          ...(emails.length ? [{ email: { $in: emails } }] : []),
+          ...(phones.length ? [{ phone: { $in: phones } }] : []),
+          ...(domains.length ? [{ websiteDomain: { $in: domains } }] : []),
+        ],
+      },
+      { projection: { name: 1, email: 1, phone: 1, websiteDomain: 1 } },
+    )
+    .toArray();
+  return found.map((l) => ({ id: l._id, name: l.name, email: l.email, phone: l.phone, websiteDomain: l.websiteDomain }));
 }
 
 const str = (max: number) => z.string().max(max).nullable();
@@ -72,6 +76,19 @@ const chunkSchema = z.object({
 });
 export type ImportChunk = z.input<typeof chunkSchema>;
 
+/** Links tags to a lead; links it already has are skipped (the unique index rejects them). */
+async function linkTags(leadId: string, tagIds: string[]) {
+  if (!tagIds.length) return;
+  try {
+    await col.leadTags().insertMany(
+      tagIds.map((tagId) => ({ _id: stamp()._id, leadId, tagId, createdAt: new Date() })),
+      { ordered: false },
+    );
+  } catch (err) {
+    if (!isDuplicateKey(err)) throw err;
+  }
+}
+
 /** Never trust the browser: re-run normalization server-side on every field. */
 function sanitizeDraft(d: z.infer<typeof draftSchema>, defaultCountry: string): LeadDraft {
   const country = normalizeCountry(d.country);
@@ -103,10 +120,21 @@ export async function startImport(fileName: string, mapping: Record<string, stri
   const userId = await requireUserId();
   const parsed = startImportSchema.safeParse({ fileName, mapping, total });
   if (!parsed.success) return firstIssue(parsed.error);
-  const job = await prisma.importJob.create({
-    data: { userId, fileName: parsed.data.fileName.slice(0, 200), mapping: parsed.data.mapping, total: parsed.data.total, status: "RUNNING" },
-  });
-  return { ok: true, data: { jobId: job.id } };
+  const job = {
+    ...stamp(),
+    userId,
+    fileName: parsed.data.fileName.slice(0, 200),
+    mapping: parsed.data.mapping,
+    total: parsed.data.total,
+    status: "RUNNING" as const,
+    imported: 0,
+    merged: 0,
+    duplicates: 0,
+    errorCount: 0,
+    errors: [],
+  };
+  await col.importJobs().insertOne(job);
+  return { ok: true, data: { jobId: job._id } };
 }
 
 export async function importChunk(
@@ -117,16 +145,17 @@ export async function importChunk(
   if (!parsed.success) return firstIssue(parsed.error);
   const { jobId, stageId, tagIds, items } = parsed.data;
 
-  const job = await prisma.importJob.findFirst({ where: { id: jobId, userId, status: "RUNNING" } });
+  const job = await col.importJobs().findOne({ _id: jobId, userId, status: "RUNNING" });
   if (!job) return fail("Import job not found or already finished");
   const settings = await getSettings(userId);
 
   const [stage, tags, newStage] = await Promise.all([
-    stageId ? prisma.pipelineStage.findFirst({ where: { id: stageId, userId } }) : null,
-    prisma.tag.findMany({ where: { userId, id: { in: tagIds } }, select: { id: true } }),
-    prisma.pipelineStage.findFirst({ where: { userId }, orderBy: { order: "asc" } }),
+    stageId ? col.stages().findOne({ _id: stageId, userId }) : null,
+    col.tags().find({ userId, _id: { $in: tagIds } }, { projection: { _id: 1 } }).toArray(),
+    col.stages().findOne({ userId }, { sort: { order: 1 } }),
   ]);
-  const targetStageId = stage?.id ?? newStage?.id ?? null;
+  const targetStageId = stage?._id ?? newStage?._id ?? null;
+  const tagIdList = tags.map((t) => t._id);
 
   let imported = 0;
   let merged = 0;
@@ -140,61 +169,44 @@ export async function importChunk(
     }
     const draft = sanitizeDraft(item.draft, settings.defaultCountry);
     try {
-      await prisma.$transaction(async (tx) => {
-        if (item.action === "merge" && item.mergeInto) {
-          const existing = await tx.lead.findFirst({ where: { id: item.mergeInto, userId, deletedAt: null } });
-          if (!existing) throw new Error("Lead to merge into no longer exists");
-          const update = mergeLead({ ...existing, customValues: (existing.customValues ?? {}) as Record<string, unknown> }, draft);
-          if (Object.keys(update).length) {
-            await tx.lead.update({ where: { id: existing.id }, data: update as Prisma.LeadUpdateInput });
-          }
-          await addMissingSocials(tx, existing.id, draft.socials as Partial<Record<SocialPlatform, string>>);
-          if (tags.length) {
-            const has = new Set((await tx.leadTag.findMany({ where: { leadId: existing.id }, select: { tagId: true } })).map((t) => t.tagId));
-            const add = tags.filter((t) => !has.has(t.id));
-            if (add.length) await tx.leadTag.createMany({ data: add.map((t) => ({ leadId: existing.id, tagId: t.id })) });
-          }
-          merged++;
-          return;
+      if (item.action === "merge" && item.mergeInto) {
+        const existing = await col.leads().findOne({ _id: item.mergeInto, userId, deletedAt: null });
+        if (!existing) throw new Error("Lead to merge into no longer exists");
+        const update = mergeLead({ ...existing, customValues: existing.customValues ?? {} }, draft);
+        if (Object.keys(update).length) {
+          await col.leads().updateOne({ _id: existing._id }, { $set: { ...(update as Partial<LeadDoc>), updatedAt: new Date() } });
         }
-        const { socials, custom, ...fields } = draft;
-        const lead = await tx.lead.create({
-          data: {
-            ...fields,
-            userId,
-            stageId: targetStageId,
-            customValues: custom,
-            socials: { create: Object.entries(socials).map(([platform, url]) => ({ platform: platform as SocialPlatform, url: url! })) },
-            tags: { create: tags.map((t) => ({ tagId: t.id })) },
-          },
-        });
-        await addInteraction(tx, lead.id, { type: "NOTE", direction: "NONE", body: `Imported from ${job.fileName}` });
-        imported++;
-      });
+        await addMissingSocials(existing._id, draft.socials as Partial<Record<SocialPlatform, string>>);
+        await linkTags(existing._id, tagIdList);
+        merged++;
+        continue;
+      }
+      const { socials, custom, ...fields } = draft;
+      const lead = newLead({ ...fields, userId, stageId: targetStageId, customValues: custom });
+      await col.leads().insertOne(lead);
+      const socialDocs = (Object.entries(socials) as [SocialPlatform, string][]).map(([platform, url]) => ({ ...stamp(), leadId: lead._id, platform, url }));
+      if (socialDocs.length) await col.socials().insertMany(socialDocs);
+      await linkTags(lead._id, tagIdList);
+      await addInteraction(lead._id, { type: "NOTE", direction: "NONE", body: `Imported from ${job.fileName}` });
+      imported++;
     } catch (err) {
       failed.push({ row: item.row, error: publicMessage(err, "Failed to save", "[import]") });
     }
   }
 
-  await prisma.importJob.update({
-    where: { id: jobId },
-    data: {
-      imported: { increment: imported },
-      merged: { increment: merged },
-      duplicates: { increment: skipped },
-      errorCount: { increment: failed.length },
-    },
-  });
+  await col.importJobs().updateOne(
+    { _id: jobId },
+    { $inc: { imported, merged, duplicates: skipped, errorCount: failed.length }, $set: { updatedAt: new Date() } },
+  );
   return { ok: true, data: { imported, merged, skipped, failed } };
 }
 
 export async function finishImport(jobId: string, errors: { row: number; error: string }[]): Promise<ActionResult> {
   const userId = await requireUserId();
   const list = z.array(z.object({ row: z.number(), error: z.string().max(500) })).max(50_000).parse(errors);
-  await prisma.importJob.updateMany({
-    where: { id: jobId, userId },
-    data: { status: "DONE", errors: list.slice(0, 5000), errorCount: list.length },
-  });
+  await col
+    .importJobs()
+    .updateOne({ _id: jobId, userId }, { $set: { status: "DONE", errors: list.slice(0, 5000), errorCount: list.length, updatedAt: new Date() } });
   revalidatePath("/leads");
   revalidatePath("/pipeline");
   return { ok: true };
@@ -208,16 +220,20 @@ export async function savePreset(name: string, mapping: Record<string, string>):
     .object({ name: z.string().trim().min(1, "Name the preset").max(60), mapping: z.record(z.string().max(200), z.string().max(80)) })
     .safeParse({ name, mapping });
   if (!parsed.success) return firstIssue(parsed.error);
-  const preset = await prisma.importMappingPreset.upsert({
-    where: { userId_name: { userId, name: parsed.data.name } },
-    update: { mapping: parsed.data.mapping },
-    create: { userId, ...parsed.data },
-  });
-  return { ok: true, message: "Preset saved", data: { id: preset.id } };
+  const now = new Date();
+  const { _id, createdAt } = stamp(now);
+  const preset = await col
+    .importPresets()
+    .findOneAndUpdate(
+      { userId, name: parsed.data.name },
+      { $set: { mapping: parsed.data.mapping, updatedAt: now }, $setOnInsert: { _id, createdAt, userId, name: parsed.data.name } },
+      { upsert: true, returnDocument: "after" },
+    );
+  return { ok: true, message: "Preset saved", data: { id: preset!._id } };
 }
 
 export async function deletePreset(id: string): Promise<ActionResult> {
   const userId = await requireUserId();
-  await prisma.importMappingPreset.deleteMany({ where: { id, userId } });
+  await col.importPresets().deleteOne({ _id: id, userId });
   return { ok: true, message: "Preset deleted" };
 }

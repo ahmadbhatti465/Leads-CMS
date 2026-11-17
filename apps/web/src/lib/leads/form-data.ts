@@ -1,5 +1,5 @@
 import "server-only";
-import { prisma } from "@leadflow/db";
+import { col } from "@leadflow/db";
 import { toDateInput } from "@/lib/time";
 import type { LeadFormInput } from "./schemas";
 
@@ -40,16 +40,20 @@ export const EMPTY_LEAD_FORM: LeadFormInput = {
 /** Loads stages and custom fields used by the lead form. */
 export async function loadLeadFormOptions(userId: string) {
   const [stages, customFields] = await Promise.all([
-    prisma.pipelineStage.findMany({ where: { userId }, orderBy: { order: "asc" }, select: { id: true, name: true } }),
-    prisma.customField.findMany({ where: { userId }, orderBy: { label: "asc" }, select: { key: true, label: true, type: true, options: true } }),
+    col.stages().find({ userId }).sort({ order: 1 }).toArray(),
+    col.customFields().find({ userId }).sort({ label: 1 }).toArray(),
   ]);
-  return { stages, customFields };
+  return {
+    stages: stages.map((s) => ({ id: s._id, name: s.name })),
+    customFields: customFields.map((f) => ({ key: f.key, label: f.label, type: f.type, options: f.options ?? [] })),
+  };
 }
 
 /** Converts a lead row into form defaults. */
 export async function leadFormDefaults(userId: string, leadId: string, tz: string): Promise<LeadFormInput | null> {
-  const lead = await prisma.lead.findFirst({ where: { id: leadId, userId, deletedAt: null }, include: { socials: true } });
+  const lead = await col.leads().findOne({ _id: leadId, userId, deletedAt: null });
   if (!lead) return null;
+  const socials = await col.socials().find({ leadId }).toArray();
   const values: LeadFormInput = {
     ...EMPTY_LEAD_FORM,
     name: lead.name,
@@ -69,7 +73,7 @@ export async function leadFormDefaults(userId: string, leadId: string, tz: strin
     nextFollowUpAt: lead.nextFollowUpAt ? toDateInput(lead.nextFollowUpAt, tz) : "",
     custom: Object.fromEntries(Object.entries((lead.customValues ?? {}) as Record<string, unknown>).map(([k, v]) => [k, String(v ?? "")])),
   };
-  for (const s of lead.socials) {
+  for (const s of socials) {
     if (s.platform in PLATFORM_KEY) values[PLATFORM_KEY[s.platform as keyof typeof PLATFORM_KEY]] = s.url;
   }
   return values;

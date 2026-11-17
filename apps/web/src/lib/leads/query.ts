@@ -1,5 +1,6 @@
 import { z } from "zod";
-import type { Prisma } from "@leadflow/db";
+import { col, escapeRegex, type LeadDoc } from "@leadflow/db";
+import type { Filter, Sort } from "mongodb";
 import { startOfDayInTz } from "@/lib/time";
 
 export const SORTABLE = ["name", "company", "createdAt", "lastContactedAt", "nextFollowUpAt", "niche", "country"] as const;
@@ -26,53 +27,68 @@ export function parseLeadFilters(params: Record<string, string | string[] | unde
 
 const DAY = 86_400_000;
 
-/** Builds the Prisma filter for the leads list. Day boundaries use the user's timezone. */
+/** Case-insensitive "contains" / "equals" for the search box and filters. */
+const contains = (q: string) => ({ $regex: escapeRegex(q), $options: "i" });
+const equalsIgnoreCase = (v: string) => ({ $regex: `^${escapeRegex(v)}$`, $options: "i" });
+
+/**
+ * Builds the MongoDB filter for the leads list. Day boundaries use the user's timezone.
+ * Tags live in their own collection, so a tag filter needs the ids of the leads with that tag
+ * (`tagLeadIds`, see `leadListFilter`).
+ */
 export function buildLeadWhere(
   userId: string,
   f: LeadFilters,
   tz = "UTC",
   now = new Date(),
-): Prisma.LeadWhereInput {
-  const and: Prisma.LeadWhereInput[] = [{ userId, deletedAt: null }];
+  tagLeadIds?: string[],
+): Filter<LeadDoc> {
+  const and: Filter<LeadDoc>[] = [{ userId, deletedAt: null }];
 
   if (f.q) {
     const q = f.q;
     const digits = q.replace(/\D/g, "");
     and.push({
-      OR: [
-        { name: { contains: q, mode: "insensitive" } },
-        { company: { contains: q, mode: "insensitive" } },
-        { email: { contains: q, mode: "insensitive" } },
-        { website: { contains: q, mode: "insensitive" } },
-        { city: { contains: q, mode: "insensitive" } },
-        { niche: { contains: q, mode: "insensitive" } },
-        ...(digits.length >= 4 ? [{ phone: { contains: digits.slice(-9) } }] : []),
+      $or: [
+        { name: contains(q) },
+        { company: contains(q) },
+        { email: contains(q) },
+        { website: contains(q) },
+        { city: contains(q) },
+        { niche: contains(q) },
+        ...(digits.length >= 4 ? [{ phone: contains(digits.slice(-9)) }] : []),
       ],
     });
   }
   if (f.stage) and.push({ stageId: f.stage });
-  if (f.tag) and.push({ tags: { some: { tagId: f.tag } } });
-  if (f.niche) and.push({ niche: { equals: f.niche, mode: "insensitive" } });
-  if (f.country) and.push({ country: { equals: f.country, mode: "insensitive" } });
+  if (f.tag) and.push({ _id: { $in: tagLeadIds ?? [] } });
+  if (f.niche) and.push({ niche: equalsIgnoreCase(f.niche) });
+  if (f.country) and.push({ country: equalsIgnoreCase(f.country) });
 
-  if (f.contacted === "7d") and.push({ lastContactedAt: { gte: new Date(now.getTime() - 7 * DAY) } });
-  if (f.contacted === "30d") and.push({ lastContactedAt: { gte: new Date(now.getTime() - 30 * DAY) } });
+  if (f.contacted === "7d") and.push({ lastContactedAt: { $gte: new Date(now.getTime() - 7 * DAY) } });
+  if (f.contacted === "30d") and.push({ lastContactedAt: { $gte: new Date(now.getTime() - 30 * DAY) } });
   if (f.contacted === "never") and.push({ lastContactedAt: null });
-  if (f.contacted === "stale") and.push({ lastContactedAt: { lt: new Date(now.getTime() - 30 * DAY) } });
+  if (f.contacted === "stale") and.push({ lastContactedAt: { $lt: new Date(now.getTime() - 30 * DAY) } });
 
   const startOfDay = startOfDayInTz(now, tz);
   const endOfDay = new Date(startOfDay.getTime() + DAY);
-  if (f.followUp === "overdue") and.push({ nextFollowUpAt: { lt: startOfDay } });
-  if (f.followUp === "today") and.push({ nextFollowUpAt: { gte: startOfDay, lt: endOfDay } });
-  if (f.followUp === "week") and.push({ nextFollowUpAt: { gte: startOfDay, lt: new Date(startOfDay.getTime() + 7 * DAY) } });
+  if (f.followUp === "overdue") and.push({ nextFollowUpAt: { $lt: startOfDay } });
+  if (f.followUp === "today") and.push({ nextFollowUpAt: { $gte: startOfDay, $lt: endOfDay } });
+  if (f.followUp === "week") and.push({ nextFollowUpAt: { $gte: startOfDay, $lt: new Date(startOfDay.getTime() + 7 * DAY) } });
   if (f.followUp === "none") and.push({ nextFollowUpAt: null });
 
-  return { AND: and };
+  return { $and: and };
 }
 
-export function buildLeadOrderBy(f: LeadFilters): Prisma.LeadOrderByWithRelationInput[] {
+/** buildLeadWhere plus the tag lookup it needs. */
+export async function leadListFilter(userId: string, f: LeadFilters, tz: string): Promise<Filter<LeadDoc>> {
+  const tagLeadIds = f.tag ? (await col.leadTags().find({ tagId: f.tag }, { projection: { leadId: 1 } }).toArray()).map((t) => t.leadId) : undefined;
+  return buildLeadWhere(userId, f, tz, new Date(), tagLeadIds);
+}
+
+export function buildLeadOrderBy(f: LeadFilters): Sort {
   const field = f.sort ?? "createdAt";
   const dir = f.dir ?? (field === "name" || field === "company" ? "asc" : "desc");
-  // MongoDB sorts empty values first when ascending (Prisma can't set "nulls last" there).
-  return [{ [field]: dir }, { id: "asc" }] as Prisma.LeadOrderByWithRelationInput[];
+  // MongoDB sorts empty values first when ascending.
+  return { [field]: dir === "asc" ? 1 : -1, _id: 1 };
 }

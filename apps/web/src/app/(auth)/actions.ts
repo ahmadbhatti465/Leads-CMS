@@ -5,9 +5,8 @@ import bcrypt from "bcryptjs";
 import { AuthError, CredentialsSignin } from "next-auth";
 import { redirect } from "next/navigation";
 import { z } from "zod";
-import { prisma, DEFAULT_STAGES } from "@leadflow/db";
+import { col, createOwner, isDuplicateKey } from "@leadflow/db";
 import { signIn, signOut } from "@/auth";
-import { lockedTransaction, takeLock } from "@/lib/lock";
 
 
 export type FormState = { error?: string } | undefined;
@@ -51,9 +50,29 @@ const setupSchema = z
   })
   .refine((d) => d.password === d.confirm, { message: "Passwords don't match", path: ["confirm"] });
 
+/**
+ * Inserts the one-time setup lock. A lock left behind with no users (e.g. the users were deleted by
+ * hand) is stale and is replaced.
+ */
+async function takeSetupLock(): Promise<boolean> {
+  const key = "first-run-setup";
+  for (let attempt = 0; attempt < 2; attempt++) {
+    try {
+      await col.locks().insertOne({ _id: key, createdAt: new Date() });
+      return true;
+    } catch (err) {
+      if (!isDuplicateKey(err)) throw err;
+      const stale = (await col.users().countDocuments()) === 0;
+      if (!stale) return false;
+      await col.locks().deleteOne({ _id: key, createdAt: { $lt: new Date(Date.now() - 60_000) } });
+    }
+  }
+  return false;
+}
+
 /** First-run only: creates the owner account. Disabled once any user exists. */
 export async function setupOwner(_prev: FormState, formData: FormData): Promise<FormState> {
-  if ((await prisma.user.count()) > 0) redirect("/login");
+  if ((await col.users().estimatedDocumentCount()) > 0) redirect("/login");
   // On a public server, SETUP_TOKEN stops a stranger from claiming the owner account before you do.
   if (!setupTokenMatches(formData.get("setupToken"))) return { error: "Wrong setup token (see SETUP_TOKEN in your .env)." };
   const parsed = setupSchema.safeParse(Object.fromEntries(formData));
@@ -61,23 +80,10 @@ export async function setupOwner(_prev: FormState, formData: FormData): Promise<
   const { name, email, password } = parsed.data;
   const passwordHash = await bcrypt.hash(password, 12);
 
-  // A lock + re-check inside the transaction, so two simultaneous setups can't both create an owner.
-  const created = await lockedTransaction(async (tx) => {
-    await takeLock(tx, "first-run-setup");
-    if ((await tx.user.count()) > 0) return false;
-    await tx.user.create({
-      data: {
-        name,
-        email,
-        passwordHash,
-        role: "OWNER",
-        settings: { create: {} },
-        stages: { create: DEFAULT_STAGES.map((s, order) => ({ ...s, order })) },
-      },
-    });
-    return true;
-  });
-  if (!created) redirect("/login");
+  // Only one request can insert the setup lock, so two simultaneous setups can't both create an owner.
+  if (!(await takeSetupLock())) redirect("/login");
+  if ((await col.users().countDocuments()) > 0) redirect("/login");
+  await createOwner({ name, email, passwordHash });
 
   try {
     await signIn("credentials", { email, password, redirectTo: "/leads" });

@@ -1,24 +1,25 @@
 import "server-only";
-import { prisma, type Prisma } from "@leadflow/db";
+import { col, type LeadDoc } from "@leadflow/db";
+import type { Filter } from "mongodb";
+import { socialsByLead, stagesById, tagsByLead } from "./relations";
 import { toCsv } from "./import";
 
 const SOCIAL_COLUMNS = ["INSTAGRAM", "FACEBOOK", "LINKEDIN", "X", "TIKTOK", "YOUTUBE"] as const;
 
 /** Builds a CSV of leads (including socials, tags and custom fields) for the given filter. */
-export async function exportLeadsCsv(userId: string, where: Prisma.LeadWhereInput): Promise<string> {
-  const [leads, customFields] = await Promise.all([
-    prisma.lead.findMany({
-      where: { AND: [where, { userId, deletedAt: null }] },
-      orderBy: { createdAt: "asc" },
-      include: {
-        stage: { select: { name: true } },
-        socials: { select: { platform: true, url: true } },
-        tags: { select: { tag: { select: { name: true } } } },
-      },
-      take: 50_000,
-    }),
-    prisma.customField.findMany({ where: { userId }, orderBy: { label: "asc" } }),
+export async function exportLeadsCsv(userId: string, where: Filter<LeadDoc>): Promise<string> {
+  const [leads, customFields, stages] = await Promise.all([
+    col
+      .leads()
+      .find({ $and: [where, { userId, deletedAt: null }] })
+      .sort({ createdAt: 1 })
+      .limit(50_000)
+      .toArray(),
+    col.customFields().find({ userId }).sort({ label: 1 }).toArray(),
+    stagesById(userId),
   ]);
+  const ids = leads.map((l) => l._id);
+  const [socials, tags] = await Promise.all([socialsByLead(ids), tagsByLead(ids)]);
 
   const header = [
     "Name",
@@ -52,13 +53,13 @@ export async function exportLeadsCsv(userId: string, where: Prisma.LeadWhereInpu
       l.email,
       l.phone,
       l.website,
-      ...SOCIAL_COLUMNS.map((p) => l.socials.find((s) => s.platform === p)?.url),
+      ...SOCIAL_COLUMNS.map((p) => socials.get(l._id)?.find((s) => s.platform === p)?.url),
       l.country,
       l.city,
       l.niche,
       l.source,
-      l.stage?.name,
-      l.tags.map((t) => t.tag.name).join(", "),
+      (l.stageId && stages.get(l.stageId)?.name) || null,
+      (tags.get(l._id) ?? []).map((t) => t.name).join(", "),
       l.dealValue?.toString(),
       l.problemFound,
       l.notes,

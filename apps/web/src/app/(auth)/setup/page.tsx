@@ -1,6 +1,6 @@
 import type { Metadata } from "next";
 import { redirect } from "next/navigation";
-import { prisma } from "@leadflow/db";
+import { col } from "@leadflow/db";
 import { AuthForm } from "../auth-form";
 
 export const metadata: Metadata = { title: "Set up" };
@@ -9,7 +9,7 @@ export const dynamic = "force-dynamic";
 
 export default async function SetupPage() {
   // Setup is only available until the first (owner) account exists.
-  if ((await prisma.user.count()) > 0) redirect("/login");
+  if ((await col.users().estimatedDocumentCount()) > 0) redirect("/login");
 
   return (
     <>

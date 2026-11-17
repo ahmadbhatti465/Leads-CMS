@@ -1,5 +1,5 @@
 import "server-only";
-import { prisma } from "@leadflow/db";
+import { col } from "@leadflow/db";
 
 export function dncKeys(lead: { email?: string | null; phone?: string | null; websiteDomain?: string | null }) {
   const keys: { kind: "EMAIL" | "DOMAIN" | "PHONE"; value: string }[] = [];
@@ -19,10 +19,10 @@ export async function doNotContactMatches(
 ) {
   const all = leads.flatMap((l) => dncKeys(l).map((k) => ({ ...k, leadId: l.id })));
   if (!all.length) return new Set<string>();
-  const hits = await prisma.doNotContact.findMany({
-    where: { userId, OR: all.map(({ kind, value }) => ({ kind, value })) },
-    select: { kind: true, value: true },
-  });
+  const hits = await col
+    .doNotContact()
+    .find({ userId, $or: all.map(({ kind, value }) => ({ kind, value })) }, { projection: { kind: 1, value: 1 } })
+    .toArray();
   const hitKeys = new Set(hits.map((h) => `${h.kind}:${h.value}`));
   return new Set(all.filter((k) => hitKeys.has(`${k.kind}:${k.value}`)).map((k) => k.leadId));
 }
