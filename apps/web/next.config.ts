@@ -37,6 +37,9 @@ const nextConfig: NextConfig = {
     // on Windows that forked child dies at startup ("AssignProcessToJobObject: (50)") and the page
     // shows "Jest worker encountered 2 child process exceptions". A worker thread doesn't fork.
     workerThreads: dev,
+    // Dev streams React debug info over the HMR websocket and hydration waits for it; on this
+    // setup it never arrives, so the page never hydrates and no button or input responds.
+    reactDebugChannel: false,
   },
   turbopack: {
     root: repoRoot,

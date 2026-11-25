@@ -74,6 +74,8 @@ a non-TTY shell).
 - Keep `experimental.mcpServer: false` in `next.config.ts` (otherwise endless dev reloads).
 - Keep `experimental.workerThreads: dev` in `next.config.ts`: on Node 26 the forked static-paths worker
   crashes on dynamic routes ("Jest worker encountered 2 child process exceptions").
+- Keep `experimental.reactDebugChannel: false` in `next.config.ts`: with it on (Next 16 default) dev pages
+  never hydrate here — the HTML renders but no button, input or checkbox responds.
 - npm 11 blocks install scripts: approve new native deps with `npm install-scripts approve <pkg>`
   (recorded in root `package.json` `allowScripts`).
 - shadcn CLI can't reach ui.shadcn.com here — write components by hand in `components/ui`.
