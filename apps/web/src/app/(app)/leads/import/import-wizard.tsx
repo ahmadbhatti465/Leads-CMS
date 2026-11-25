@@ -173,16 +173,20 @@ export function ImportWizard({
         };
       });
     const total: Summary = { imported: 0, merged: 0, skipped: 0, failed: [] };
-    const start = await startImport(fileName, mapping, results.length);
-    if (!start.ok) {
-      toast.error(start.error);
+    const start = await startImport(fileName, mapping, results.length).catch(() => null);
+    if (!start?.ok) {
+      toast.error(start?.error ?? "Couldn't start the import. Try again.");
       setStep("review");
       return;
     }
     for (let i = 0; i < items.length; i += CHUNK) {
-      const res = await importChunk({ jobId: start.data.jobId, stageId: stageId || null, tagIds, items: items.slice(i, i + CHUNK) });
-      if (!res.ok) {
-        total.failed.push(...items.slice(i, i + CHUNK).map((it) => ({ row: it.row, error: res.error })));
+      const chunk = items.slice(i, i + CHUNK);
+      // A failed request (server restart, lost connection) marks only this chunk as failed.
+      const res = await importChunk({ jobId: start.data.jobId, stageId: stageId || null, tagIds, items: chunk }).catch(() => null);
+      if (!res?.ok) {
+        const error = res?.error ?? "Request failed";
+        total.failed.push(...chunk.filter((it) => it.action !== "skip").map((it) => ({ row: it.row, error })));
+        total.skipped += chunk.filter((it) => it.action === "skip").length;
       } else {
         total.imported += res.data.imported;
         total.merged += res.data.merged;
@@ -192,7 +196,7 @@ export function ImportWizard({
       setProgress(Math.min(100, Math.round(((i + CHUNK) / Math.max(items.length, 1)) * 100)));
     }
     const rowErrors = results.filter((r) => !r.draft).map((r) => ({ row: r.row, error: r.errors.join("; ") }));
-    await finishImport(start.data.jobId, [...rowErrors, ...total.failed]);
+    await finishImport(start.data.jobId, [...rowErrors, ...total.failed]).catch(() => null);
     setSummary(total);
     setStep("done");
   }

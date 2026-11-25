@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useState, useTransition } from "react";
-import { CalendarClock, Loader2, Mail, MessageCircle, PhoneCall, Reply, StickyNote, Video, type LucideIcon } from "lucide-react";
+import { AlertTriangle, CalendarClock, Loader2, Mail, MessageCircle, PhoneCall, Reply, StickyNote, Video, type LucideIcon } from "lucide-react";
 import { logInteraction } from "@/app/(app)/leads/actions";
 import { FormField } from "@/components/form-field";
 import { Button } from "@/components/ui/button";
@@ -30,6 +30,7 @@ type Values = {
   platform: string;
   direction: "IN" | "OUT";
   url: string;
+  location: string;
   occurredAt: string;
   meetingAt: string;
   nextFollowUpAt: string;
@@ -42,6 +43,7 @@ const EMPTY: Values = {
   platform: "instagram",
   direction: "OUT",
   url: "",
+  location: "",
   occurredAt: "",
   meetingAt: "",
   nextFollowUpAt: "",
@@ -53,8 +55,10 @@ export function QuickLogDialog({
   kind,
   onOpenChange,
   onKindChange,
+  doNotContact = false,
 }: {
   leadId: string;
+  doNotContact?: boolean;
   open: boolean;
   kind: InteractionKind;
   onOpenChange: (open: boolean) => void;
@@ -76,7 +80,8 @@ export function QuickLogDialog({
         body: values.body || undefined,
         outcome: kind === "call" ? values.outcome : undefined,
         platform: kind === "dm" ? values.platform : undefined,
-        url: values.url || undefined,
+        url: kind === "loom" && values.url ? values.url : undefined,
+        location: kind === "meeting" && values.location ? values.location : undefined,
         occurredAt: values.occurredAt || undefined,
         meetingAt: values.meetingAt || undefined,
         nextFollowUpAt: showFollowUp && values.nextFollowUpAt ? values.nextFollowUpAt : undefined,
@@ -95,6 +100,7 @@ export function QuickLogDialog({
           <DialogTitle>Log to timeline</DialogTitle>
           <DialogDescription>Record what you did outside LeadFlow. Nothing is sent from here.</DialogDescription>
         </DialogHeader>
+        {doNotContact && <DoNotContactWarning />}
         <div className="flex flex-wrap gap-1.5" role="tablist">
           {LOG_KINDS.map(({ kind: k, label, icon: Icon }) => (
             <button
@@ -147,14 +153,24 @@ export function QuickLogDialog({
               </FormField>
             </div>
           )}
-          {(kind === "loom" || kind === "meeting") && (
-            <FormField id="log-url" label={kind === "loom" ? "Loom link *" : "Meeting link or location"}>
+          {kind === "loom" && (
+            <FormField id="log-url" label="Loom link *">
               <Input
                 id="log-url"
                 type="url"
-                placeholder={kind === "loom" ? "https://www.loom.com/share/…" : "https://meet.google.com/…"}
+                placeholder="https://www.loom.com/share/…"
                 value={values.url}
                 onChange={(e) => set("url", e.target.value)}
+              />
+            </FormField>
+          )}
+          {kind === "meeting" && (
+            <FormField id="log-location" label="Meeting link or location">
+              <Input
+                id="log-location"
+                placeholder="https://meet.google.com/… or their office"
+                value={values.location}
+                onChange={(e) => set("location", e.target.value)}
               />
             </FormField>
           )}
@@ -213,7 +229,7 @@ export function QuickLogDialog({
 }
 
 /** Quick-log buttons + keyboard shortcut: press L anywhere on the lead page to open the log dialog. */
-export function QuickLogBar({ leadId }: { leadId: string }) {
+export function QuickLogBar({ leadId, doNotContact = false }: { leadId: string; doNotContact?: boolean }) {
   const [open, setOpen] = useState(false);
   const [kind, setKind] = useState<InteractionKind>("note");
 
@@ -252,11 +268,21 @@ export function QuickLogBar({ leadId }: { leadId: string }) {
       </div>
       <QuickLogDialog
         leadId={leadId}
+        doNotContact={doNotContact}
         open={open}
         kind={kind}
         onOpenChange={setOpen}
         onKindChange={setKind}
       />
     </>
+  );
+}
+
+export function DoNotContactWarning() {
+  return (
+    <p role="alert" className="flex items-start gap-2 rounded-md border border-destructive/40 bg-destructive/10 p-2.5 text-sm text-destructive">
+      <AlertTriangle className="mt-0.5 size-4 shrink-0" />
+      This lead is on your do-not-contact list (Settings → Do not contact).
+    </p>
   );
 }

@@ -362,7 +362,18 @@ services and can pay. Done in this order:
 
 ---
 
-## Current status (2026-11-18)
+## Current status (2026-11-25)
+
+**Pages & components audit (25 Nov, latest):** fixed: (1) pipeline-stage editor re-syncs after save
+(saving twice created new stages again) and refers to unsaved stages by a temp id, not position;
+(2) a failed Kanban move snaps back with a message; (3) an import request error no longer leaves the
+wizard stuck on "Importing…"; (4) lead actions return "Lead not found" instead of throwing (`ownsLead`);
+(5) meeting location accepts free text; (6) do-not-contact warning on the lead page and log dialog;
+(7) leads list redirects past-the-end pages to the last page, and sorting no longer says "matching
+filters"; (8) login keeps the typed email after an error and the callback keeps its query; (9) timeline
+Meetings filter, empty-filter message, entry buttons visible on touch screens; (10) JSON export groups
+socials/tags in one pass; (11) tag counts exclude deleted leads; (12) deal value 0 kept in the edit form.
+Checks: typecheck, lint, 33 Vitest.
 
 **Project audit (18 Nov, latest):** fixed: (1) Server Actions now check every id argument is a plain
 string (`src/lib/ids.ts`) — before, an operator object like `{ $ne: null }` passed to `deleteTag`

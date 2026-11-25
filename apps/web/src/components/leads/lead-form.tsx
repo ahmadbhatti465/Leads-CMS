@@ -69,7 +69,7 @@ export function LeadForm({
           <FormField id="name" label="Name *" error={err("name")}>
             <Input id="name" autoFocus={!leadId} {...register("name")} />
           </FormField>
-          <FormField id="firstName" label="First name" hint="Used as {first_name}. Guessed from name if empty." error={err("firstName")}>
+          <FormField id="firstName" label="First name" hint="Guessed from the name if empty." error={err("firstName")}>
             <Input id="firstName" {...register("firstName")} />
           </FormField>
           <FormField id="company" label="Company" error={err("company")}>

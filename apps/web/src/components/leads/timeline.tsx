@@ -72,7 +72,13 @@ function title(i: TimelineItem, tz: string) {
     case "LOOM":
       return "Loom video sent";
     case "MEETING":
-      return i.meta.startsAt ? `Meeting · ${formatDate(String(i.meta.startsAt), tz, true)}` : "Meeting";
+      return [
+        "Meeting",
+        i.meta.startsAt ? formatDate(String(i.meta.startsAt), tz, true) : null,
+        typeof i.meta.location === "string" ? i.meta.location : null,
+      ]
+        .filter(Boolean)
+        .join(" · ");
     case "STAGE_CHANGE":
       return `Stage: ${i.outcome}`;
     default:
@@ -106,7 +112,7 @@ function Entry({ item, timezone }: { item: TimelineItem; timezone: string }) {
           <time className="text-xs text-muted-foreground" dateTime={item.occurredAt} title={formatDate(item.occurredAt, timezone, true)}>
             {relativeTime(item.occurredAt)}
           </time>
-          <div className="ml-auto flex gap-0.5 opacity-0 transition-opacity group-hover:opacity-100 focus-within:opacity-100">
+          <div className="ml-auto flex gap-0.5 transition-opacity focus-within:opacity-100 md:opacity-0 md:group-hover:opacity-100">
             {item.body && <CopyButton text={item.body} size="icon-sm" variant="ghost" label="Copy text" />}
             {item.type !== "STAGE_CHANGE" && (
               <Button
@@ -152,6 +158,7 @@ const FILTERS = [
   { key: "CALL", label: "Calls" },
   { key: "DM", label: "DMs" },
   { key: "LOOM", label: "Loom" },
+  { key: "MEETING", label: "Meetings" },
   { key: "NOTE", label: "Notes" },
 ] as const;
 
@@ -181,11 +188,15 @@ export function Timeline({ items, timezone, compact = false }: { items: Timeline
           ))}
         </div>
       )}
-      <ol>
-        {visible.map((i) => (
-          <Entry key={i.id} item={i} timezone={timezone} />
-        ))}
-      </ol>
+      {visible.length ? (
+        <ol>
+          {visible.map((i) => (
+            <Entry key={i.id} item={i} timezone={timezone} />
+          ))}
+        </ol>
+      ) : (
+        <p className="py-6 text-center text-sm text-muted-foreground">Nothing of this type yet.</p>
+      )}
     </div>
   );
 }

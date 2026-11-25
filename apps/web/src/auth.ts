@@ -3,7 +3,6 @@ import Credentials from "next-auth/providers/credentials";
 import bcrypt from "bcryptjs";
 import { z } from "zod";
 import { col } from "@leadflow/db";
-import { clientIp, FailureLimiter } from "@/lib/rate-limit";
 
 const credentialsSchema = z.object({
   email: z.email().transform((e) => e.toLowerCase()),
@@ -14,17 +13,6 @@ class InvalidLogin extends CredentialsSignin {
   code = "invalid_credentials";
 }
 
-export class TooManyAttempts extends CredentialsSignin {
-  code = "rate_limited";
-}
-
-// Password guessing: 5 wrong passwords for one account from one IP, or 20 from one IP in total, then a
-// 15-minute pause for that IP. Counting per account *and* IP means a stranger who knows your email can
-// lock out only themselves, not you; bcrypt (cost 12) keeps guessing from many IPs slow.
-const WINDOW = 15 * 60_000;
-const byAccountAndIp = new FailureLimiter(5, WINDOW);
-const byIp = new FailureLimiter(20, WINDOW);
-
 export const { handlers, auth, signIn, signOut } = NextAuth({
   session: { strategy: "jwt", maxAge: 30 * 24 * 60 * 60 },
   pages: { signIn: "/login" },
@@ -32,25 +20,17 @@ export const { handlers, auth, signIn, signOut } = NextAuth({
   providers: [
     Credentials({
       credentials: { email: {}, password: {} },
-      async authorize(raw, request) {
+      async authorize(raw) {
         const parsed = credentialsSchema.safeParse(raw);
         if (!parsed.success) throw new InvalidLogin();
-        const ip = clientIp(request?.headers);
         const email = parsed.data.email;
-        const accountKey = `${email}|${ip}`;
-        if (byAccountAndIp.blocked(accountKey) || byIp.blocked(ip)) throw new TooManyAttempts();
         const user = await col.users().findOne({ email });
         // Compare against a dummy hash when the user is unknown so timing doesn't leak which emails exist.
         const ok = await bcrypt.compare(
           parsed.data.password,
           user?.passwordHash ?? "$2b$12$8BDfA1Q3D8FX/IUmm93bUubKPyV.RJ8MebYx7/9YtGtEqMKTav.Fq",
         );
-        if (!user || !ok) {
-          byAccountAndIp.fail(accountKey);
-          byIp.fail(ip);
-          throw new InvalidLogin();
-        }
-        byAccountAndIp.reset(accountKey);
+        if (!user || !ok) throw new InvalidLogin();
         return { id: user._id, email: user.email, name: user.name, sessionVersion: user.sessionVersion };
       },
     }),

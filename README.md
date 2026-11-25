@@ -54,6 +54,7 @@ copy .env.example .env               # Linux/macOS: cp .env.example .env — the
 npm install                          # if npm asks to approve install scripts: npm install-scripts approve <pkg>
 npm run db:setup                     # create the indexes (also run by start:all)
 npm run db:seed                      # optional: owner account + 20 sample leads (uses SEED_OWNER_* from .env)
+npm run db:reset-password -- you@example.com "new password"   # locked out? set a new password
 ```
 
 Fill in `.env`:

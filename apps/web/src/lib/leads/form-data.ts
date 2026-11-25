@@ -68,7 +68,7 @@ export async function leadFormDefaults(userId: string, leadId: string, tz: strin
     source: lead.source ?? "",
     notes: lead.notes ?? "",
     problemFound: lead.problemFound ?? "",
-    dealValue: lead.dealValue ? Number(lead.dealValue) : "",
+    dealValue: lead.dealValue != null ? Number(lead.dealValue) : "",
     stageId: lead.stageId ?? "",
     nextFollowUpAt: lead.nextFollowUpAt ? toDateInput(lead.nextFollowUpAt, tz) : "",
     custom: Object.fromEntries(Object.entries((lead.customValues ?? {}) as Record<string, unknown>).map(([k, v]) => [k, String(v ?? "")])),

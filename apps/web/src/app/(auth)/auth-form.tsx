@@ -34,7 +34,14 @@ export function AuthForm({ mode, callbackUrl, needsSetupToken = false }: { mode:
       {fields.map((f) => (
         <div key={f.name} className="grid gap-2">
           <Label htmlFor={f.name}>{f.label}</Label>
-          <Input id={f.name} name={f.name} type={f.type ?? "text"} autoComplete={f.autoComplete} required />
+          <Input
+            id={f.name}
+            name={f.name}
+            type={f.type ?? "text"}
+            autoComplete={f.autoComplete}
+            defaultValue={f.type === "password" ? undefined : state?.values?.[f.name]}
+            required
+          />
         </div>
       ))}
       {state?.error && (

@@ -206,7 +206,10 @@ effects (`leads/actions.ts → logInteraction`):
 ## 6. Safety lists and your data
 
 - **Do-not-contact** (Settings): paste emails, whole domains or phone numbers; matching leads are
-  listed (`src/lib/dnc.ts`).
+  listed (`src/lib/dnc.ts`). A matching lead shows a red warning on its page and in the log dialog.
+- **Meetings**: the "link or location" field is free text. A http(s) link becomes the timeline entry's
+  link ("Join" on the lead page); anything else ("Office") is stored as `meta.location` and shown in the
+  entry's title.
 - **Backups** (Settings → Backup & export → **Back up now**): `mongodump --archive --gzip` of the whole
   database (`mongoTool()` finds `mongodump` on PATH, in `MONGO_TOOLS_DIR` or the default Windows
   install folder), newest 14 kept. Nothing runs on a schedule. The connection string reaches

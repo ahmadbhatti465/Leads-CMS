@@ -58,6 +58,8 @@ export const logInteractionSchema = z.object({
   url: z.union([z.literal(""), z.url({ protocol: /^https?$/, error: "Enter a full URL (https://…)" })]).optional(),
   occurredAt: z.string().optional(), // datetime-local
   meetingAt: z.string().optional(),
+  /** Meeting link or a place ("Office", "Zoom") — free text. */
+  location: text(500).optional(),
   nextFollowUpAt: z.string().optional(), // yyyy-mm-dd
 });
 export type LogInteractionInput = z.infer<typeof logInteractionSchema>;

@@ -65,11 +65,9 @@ export async function addMissingSocials(leadId: string, socials: Partial<Record<
   }
 }
 
-/** Throws if the lead doesn't belong to the user (or is deleted). */
-export async function assertLeadOwner(userId: string, leadId: string) {
-  const lead = await col.leads().findOne({ _id: leadId, userId, deletedAt: null }, { projection: { stageId: 1 } });
-  if (!lead) throw new Error("Lead not found");
-  return lead;
+/** True if the lead exists, belongs to the user and isn't deleted. */
+export async function ownsLead(userId: string, leadId: string): Promise<boolean> {
+  return !!(await col.leads().findOne({ _id: leadId, userId, deletedAt: null }, { projection: { _id: 1 } }));
 }
 
 /** Moves a lead to a stage and records the change on its timeline. */

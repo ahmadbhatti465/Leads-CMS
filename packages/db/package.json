@@ -11,7 +11,8 @@
   "scripts": {
     "setup": "node ../../scripts/with-env.mjs --import tsx scripts/setup.ts",
     "seed": "node ../../scripts/with-env.mjs --import tsx scripts/seed.ts",
-    "typecheck": "tsc --noEmit"
+    "typecheck": "tsc --noEmit",
+    "reset-password": "node ../../scripts/with-env.mjs --import tsx scripts/reset-password.ts"
   },
   "dependencies": {
     "bcryptjs": "^3.0.3",

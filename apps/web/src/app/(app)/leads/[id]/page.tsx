@@ -5,12 +5,13 @@ import { CalendarClock, ExternalLink, Globe, Mail, MessageCircle, Pencil, Phone 
 import { col, withId } from "@leadflow/db";
 import { CopyButton } from "@/components/copy-button";
 import { DeleteLeadButton, FollowUpEditor, StageSelect, TagEditor } from "@/components/leads/profile-controls";
-import { QuickLogBar } from "@/components/leads/quick-log";
+import { DoNotContactWarning, QuickLogBar } from "@/components/leads/quick-log";
 import { SocialIcon, socialMeta } from "@/components/leads/social-icon";
 import { Timeline, type TimelineItem } from "@/components/leads/timeline";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import { doNotContactMatches } from "@/lib/dnc";
 import { getSettings, getUserId, requireUserId } from "@/lib/session";
 import { daysFromNow, formatDate, relativeTime, toDateInput } from "@/lib/time";
 import { safeHref } from "@/lib/safe-href";
@@ -44,7 +45,7 @@ export default async function LeadPage({ params, searchParams }: PageProps<"/lea
   const doc = await col.leads().findOne({ _id: id, userId, deletedAt: null });
   if (!doc) notFound();
 
-  const [socials, links, interactions, meetings, stageDocs, tagDocs, customFields] = await Promise.all([
+  const [socials, links, interactions, meetings, stageDocs, tagDocs, customFields, dncHits] = await Promise.all([
     col.socials().find({ leadId: id }).sort({ platform: 1 }).toArray(),
     col.leadTags().find({ leadId: id }).toArray(),
     col.interactions().find({ leadId: id }).sort({ occurredAt: -1 }).limit(300).toArray(),
@@ -52,7 +53,9 @@ export default async function LeadPage({ params, searchParams }: PageProps<"/lea
     col.stages().find({ userId }).sort({ order: 1 }).toArray(),
     col.tags().find({ userId }).sort({ name: 1 }).toArray(),
     col.customFields().find({ userId }).sort({ label: 1 }).toArray(),
+    doNotContactMatches(userId, [{ id, email: doc.email, phone: doc.phone, websiteDomain: doc.websiteDomain }]),
   ]);
+  const doNotContact = dncHits.has(id);
   const stages = stageDocs.map((s) => ({ id: s._id, name: s.name, color: s.color }));
   const allTags = tagDocs.map((t) => ({ id: t._id, name: t.name, color: t.color }));
   const lead = {
@@ -106,7 +109,8 @@ export default async function LeadPage({ params, searchParams }: PageProps<"/lea
         </div>
       </div>
 
-      <QuickLogBar leadId={lead.id} />
+      {doNotContact && <DoNotContactWarning />}
+      <QuickLogBar leadId={lead.id} doNotContact={doNotContact} />
 
       <div className="grid gap-6 lg:grid-cols-[minmax(0,1fr)_20rem]">
         {/* Main tabs */}

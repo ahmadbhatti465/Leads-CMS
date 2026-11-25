@@ -2,14 +2,18 @@
 
 import { timingSafeEqual } from "node:crypto";
 import bcrypt from "bcryptjs";
-import { AuthError, CredentialsSignin } from "next-auth";
+import { AuthError } from "next-auth";
 import { redirect } from "next/navigation";
 import { z } from "zod";
 import { col, createOwner, isDuplicateKey } from "@leadflow/db";
 import { signIn, signOut } from "@/auth";
 
+/** `values`: what was typed (never passwords), so the form keeps it after an error. */
+export type FormState = { error?: string; values?: Record<string, string> } | undefined;
 
-export type FormState = { error?: string } | undefined;
+function typed(formData: FormData, ...names: string[]): Record<string, string> {
+  return Object.fromEntries(names.map((n) => [n, String(formData.get(n) ?? "")]));
+}
 
 function setupTokenMatches(value: FormDataEntryValue | null) {
   const expected = process.env.SETUP_TOKEN;
@@ -33,10 +37,7 @@ export async function login(_prev: FormState, formData: FormData): Promise<FormS
       redirectTo: safeRedirect(formData.get("callbackUrl")),
     });
   } catch (err) {
-    if (err instanceof CredentialsSignin && err.code === "rate_limited") {
-      return { error: "Too many failed attempts. Wait 15 minutes and try again." };
-    }
-    if (err instanceof AuthError) return { error: "Wrong email or password." };
+    if (err instanceof AuthError) return { error: "Wrong email or password.", values: typed(formData, "email") };
     throw err; // NEXT_REDIRECT on success
   }
 }
@@ -74,9 +75,10 @@ async function takeSetupLock(): Promise<boolean> {
 export async function setupOwner(_prev: FormState, formData: FormData): Promise<FormState> {
   if ((await col.users().estimatedDocumentCount()) > 0) redirect("/login");
   // On a public server, SETUP_TOKEN stops a stranger from claiming the owner account before you do.
-  if (!setupTokenMatches(formData.get("setupToken"))) return { error: "Wrong setup token (see SETUP_TOKEN in your .env)." };
+  const values = typed(formData, "name", "email");
+  if (!setupTokenMatches(formData.get("setupToken"))) return { error: "Wrong setup token (see SETUP_TOKEN in your .env).", values };
   const parsed = setupSchema.safeParse(Object.fromEntries(formData));
-  if (!parsed.success) return { error: parsed.error.issues[0]?.message ?? "Invalid input" };
+  if (!parsed.success) return { error: parsed.error.issues[0]?.message ?? "Invalid input", values };
   const { name, email, password } = parsed.data;
   const passwordHash = await bcrypt.hash(password, 12);
 

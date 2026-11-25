@@ -4,6 +4,12 @@ import { getUserId } from "@/lib/session";
 
 export const dynamic = "force-dynamic";
 
+function groupBy<T>(items: T[], key: (item: T) => string): Map<string, T[]> {
+  const out = new Map<string, T[]>();
+  for (const item of items) out.set(key(item), [...(out.get(key(item)) ?? []), item]);
+  return out;
+}
+
 /**
  * "Export all data": everything you've entered in LeadFlow as one JSON file.
  * The password hash is never included.
@@ -28,10 +34,12 @@ export async function GET() {
     col.deals().find(ofLeads).toArray(),
     col.doNotContact().find({ userId }).toArray(),
   ]);
+  const socialsOf = groupBy(socials, (s) => s.leadId);
+  const tagsOf = groupBy(leadTags, (t) => t.leadId);
   const leads = leadDocs.map((l) => ({
     ...l,
-    socials: socials.filter((s) => s.leadId === l._id),
-    tags: leadTags.filter((t) => t.leadId === l._id).map((t) => ({ tagId: t.tagId })),
+    socials: socialsOf.get(l._id) ?? [],
+    tags: (tagsOf.get(l._id) ?? []).map((t) => ({ tagId: t.tagId })),
   }));
 
   const body = JSON.stringify(

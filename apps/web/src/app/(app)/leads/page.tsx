@@ -1,5 +1,6 @@
 import type { Metadata } from "next";
 import Link from "next/link";
+import { redirect } from "next/navigation";
 import { Plus, Upload } from "lucide-react";
 import { col } from "@leadflow/db";
 import { PageHeader } from "@/components/app-shell/shell";
@@ -16,7 +17,8 @@ const PAGE_SIZE = 50;
 export default async function LeadsPage({ searchParams }: PageProps<"/leads">) {
   const userId = await requireUserId();
   const settings = await getSettings(userId);
-  const filters = parseLeadFilters(await searchParams);
+  const params = await searchParams;
+  const filters = parseLeadFilters(params);
   const where = await leadListFilter(userId, filters, settings.timezone);
   const page = filters.page ?? 1;
 
@@ -34,6 +36,15 @@ export default async function LeadsPage({ searchParams }: PageProps<"/leads">) {
     col.leads().distinct("niche", { userId, deletedAt: null, niche: { $ne: null } }),
     col.leads().distinct("country", { userId, deletedAt: null, country: { $ne: null } }),
   ]);
+  // Past the last page (e.g. its leads were just deleted): show the last page that has leads.
+  const lastPage = Math.max(1, Math.ceil(total / PAGE_SIZE));
+  if (page > lastPage) {
+    const next = new URLSearchParams(Object.entries(params).flatMap(([k, v]) => (typeof v === "string" ? [[k, v]] : [])));
+    if (lastPage > 1) next.set("page", String(lastPage));
+    else next.delete("page");
+    redirect(`/leads${next.size ? `?${next}` : ""}`);
+  }
+  const filtered = (["q", "stage", "tag", "niche", "country", "contacted", "followUp"] as const).some((k) => filters[k]);
   const leadTags = await tagsByLead(leads.map((l) => l._id));
   const stages = [...stageMap.values()].sort((a, b) => a.order - b.order);
   const option = (o: { _id: string; name: string; color: string }) => ({ id: o._id, name: o.name, color: o.color });
@@ -63,7 +74,7 @@ export default async function LeadsPage({ searchParams }: PageProps<"/leads">) {
     <>
       <PageHeader
         title="Leads"
-        description={`${total} lead${total === 1 ? "" : "s"}${Object.keys(filters).some((k) => k !== "page" && filters[k as keyof typeof filters] !== undefined) ? " matching filters" : ""}`}
+        description={`${total} lead${total === 1 ? "" : "s"}${filtered ? " matching filters" : ""}`}
         actions={
           <>
             <Button variant="outline" asChild>

@@ -8,9 +8,9 @@ import { leadFormSchema, logInteractionSchema, type LeadFormInput, type LogInter
 import {
   addInteraction,
   advanceStageTo,
-  assertLeadOwner,
   changeStage,
   leadDataFromForm,
+  ownsLead,
   syncSocials,
 } from "@/lib/leads/service";
 import { idSchema, isId, pickCustomValues } from "@/lib/ids";
@@ -106,7 +106,8 @@ export async function moveLead(leadId: string, stageId: string, prevOrder: numbe
   if (!isId(leadId) || !isId(stageId) || !orderArg.safeParse(prevOrder).success || !orderArg.safeParse(nextOrder).success) {
     return fail("Invalid move");
   }
-  await assertLeadOwner(userId, leadId);
+  if (!(await ownsLead(userId, leadId))) return fail("Lead not found");
+  if (!(await col.stages().findOne({ _id: stageId, userId }, { projection: { _id: 1 } }))) return fail("Unknown stage");
   const stageOrder =
     prevOrder != null && nextOrder != null
       ? (prevOrder + nextOrder) / 2
@@ -169,7 +170,7 @@ export async function setLeadTags(leadId: string, tagIds: string[]): Promise<Act
   const parsedTags = z.array(idSchema).max(500).safeParse(tagIds);
   if (!isId(leadId) || !parsedTags.success) return fail("Invalid tags");
   tagIds = parsedTags.data;
-  await assertLeadOwner(userId, leadId);
+  if (!(await ownsLead(userId, leadId))) return fail("Lead not found");
   const valid = (await col.tags().find({ userId, _id: { $in: tagIds } }, { projection: { _id: 1 } }).toArray()).map((t) => t._id);
   await col.leadTags().deleteMany({ leadId, tagId: { $nin: valid } });
   await addTags([leadId], valid);
@@ -194,7 +195,7 @@ export async function logInteraction(input: LogInteractionInput): Promise<Action
   const parsed = logInteractionSchema.safeParse(input);
   if (!parsed.success) return firstIssue(parsed.error);
   const v = parsed.data;
-  await assertLeadOwner(userId, v.leadId);
+  if (!(await ownsLead(userId, v.leadId))) return fail("Lead not found");
   const { timezone } = await getSettings(userId);
 
   const base = KIND_MAP[v.kind];
@@ -211,14 +212,16 @@ export async function logInteraction(input: LogInteractionInput): Promise<Action
 
   const result = await (async () => {
     if (v.kind === "meeting" && startsAt) {
-      await col.meetings().insertOne({ ...stamp(), leadId: v.leadId, startsAt, durationMin: 30, location: v.url || null, notes: v.body || null });
+      const location = v.location || v.url || null;
+      const link = location && /^https?:\/\/\S+$/i.test(location) ? location : null;
+      await col.meetings().insertOne({ ...stamp(), leadId: v.leadId, startsAt, durationMin: 30, location, notes: v.body || null });
       const row = await addInteraction(v.leadId, {
         type: "MEETING",
         direction: "NONE",
         body: v.body || null,
-        url: v.url || null,
-        outcome: `Meeting scheduled`,
-        meta: { startsAt: startsAt.toISOString() },
+        url: link,
+        outcome: "Meeting scheduled",
+        meta: { startsAt: startsAt.toISOString(), ...(location && !link ? { location } : {}) },
       });
       await advanceStageTo(userId, v.leadId, "call_booked");
       return { interactionId: row._id };
@@ -267,7 +270,7 @@ export async function deleteInteraction(interactionId: string): Promise<ActionRe
 export async function setFollowUp(leadId: string, date: string | null): Promise<ActionResult> {
   const userId = await requireUserId();
   if (!isId(leadId) || (date !== null && typeof date !== "string")) return fail("Invalid date");
-  await assertLeadOwner(userId, leadId);
+  if (!(await ownsLead(userId, leadId))) return fail("Lead not found");
   const { timezone } = await getSettings(userId);
   const at = date ? zonedToUtc(date, timezone) : null;
   if (date && !at) return fail("Invalid date");

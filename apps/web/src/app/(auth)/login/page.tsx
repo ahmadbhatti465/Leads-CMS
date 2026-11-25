@@ -11,7 +11,9 @@ export default async function LoginPage({ searchParams }: PageProps<"/login">) {
   // getUserId (not auth()) so a session revoked by a password change isn't bounced back to "/".
   if (await getUserId()) redirect("/");
   const { callbackUrl } = await searchParams;
-  const target = typeof callbackUrl === "string" ? new URL(callbackUrl, "http://x").pathname : undefined;
+  // Keep only the path and query of the page to return to (never another site).
+  const back = typeof callbackUrl === "string" ? new URL(callbackUrl, "http://x") : null;
+  const target = back ? back.pathname + back.search : undefined;
 
   return (
     <>

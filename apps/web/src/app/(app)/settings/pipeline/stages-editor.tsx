@@ -9,8 +9,13 @@ import { NativeSelect } from "@/components/ui/native-select";
 import { toastResult } from "@/lib/toast-result";
 import { saveStages } from "../actions";
 
-type Stage = { id?: string; key?: string; name: string; color: string; isWon: boolean; isLost: boolean; leadCount: number };
+/** `tempId` identifies a stage that isn't saved yet (it has no `id`). */
+type Stage = { id?: string; tempId?: string; key?: string; name: string; color: string; isWon: boolean; isLost: boolean; leadCount: number };
+/** `moveTo`: the id or tempId of the stage that receives the deleted stage's leads. */
 type Deletion = { id: string; name: string; leadCount: number; moveTo: string };
+
+const ref = (st: Stage) => st.id ?? st.tempId!;
+let tempCounter = 0;
 
 /** Stages whose keys drive automatic stage moves when you log activity. */
 const AUTOMATION_KEYS: Record<string, string> = {
@@ -24,6 +29,15 @@ export function StagesEditor({ initial }: { initial: Stage[] }) {
   const [deletions, setDeletions] = useState<Deletion[]>([]);
   const [pending, startTransition] = useTransition();
 
+  // After a save the page re-renders with the stored stages (new ones now have ids): start from those,
+  // otherwise saving again would create the new stages a second time.
+  const [lastInitial, setLastInitial] = useState(initial);
+  if (initial !== lastInitial) {
+    setLastInitial(initial);
+    setStages(initial);
+    setDeletions([]);
+  }
+
   const update = (i: number, patch: Partial<Stage>) => setStages((s) => s.map((st, j) => (j === i ? { ...st, ...patch } : st)));
   const move = (i: number, dir: -1 | 1) =>
     setStages((s) => {
@@ -34,23 +48,30 @@ export function StagesEditor({ initial }: { initial: Stage[] }) {
 
   function remove(i: number) {
     const st = stages[i];
-    if (st.id) {
-      const fallback = stages.find((x, j) => j !== i && x.id)?.id ?? "";
-      setDeletions((d) => [...d, { id: st.id!, name: st.name, leadCount: st.leadCount, moveTo: fallback }]);
-    }
-    setStages((s) => s.filter((_, j) => j !== i));
+    const remaining = stages.filter((_, j) => j !== i);
+    const removed = ref(st);
+    setDeletions((d) => {
+      // Leads headed for the removed stage go to the first remaining one instead.
+      const next = d.map((x) => (x.moveTo === removed ? { ...x, moveTo: ref(remaining[0]) } : x));
+      return st.id ? [...next, { id: st.id, name: st.name, leadCount: st.leadCount, moveTo: ref(remaining[0]) }] : next;
+    });
+    setStages(remaining);
   }
 
-  // Option value for a stage: its id, or "new:<index>" for unsaved stages.
-  const optionValue = (st: Stage, i: number) => st.id ?? `new:${i}`;
-
   function save() {
+    // The server refers to unsaved stages by their position in the list: "new:<index>".
+    const target = (moveTo: string) => {
+      const i = stages.findIndex((st) => ref(st) === moveTo);
+      const st = stages[i >= 0 ? i : 0];
+      return st.id ?? `new:${i >= 0 ? i : 0}`;
+    };
     startTransition(async () => {
-      const res = await saveStages({
-        stages: stages.map(({ id, name, color, isWon, isLost }) => ({ id, name, color, isWon, isLost })),
-        deletions: deletions.map(({ id, moveTo }) => ({ id, moveTo })),
-      });
-      if (toastResult(res)) setDeletions([]);
+      toastResult(
+        await saveStages({
+          stages: stages.map(({ id, name, color, isWon, isLost }) => ({ id, name, color, isWon, isLost })),
+          deletions: deletions.map(({ id, moveTo }) => ({ id, moveTo: target(moveTo) })),
+        }),
+      );
     });
   }
 
@@ -62,7 +83,7 @@ export function StagesEditor({ initial }: { initial: Stage[] }) {
       </CardHeader>
       <CardContent className="grid gap-2">
         {stages.map((st, i) => (
-          <div key={st.id ?? `new-${i}`} className="grid gap-2 rounded-lg border p-3 sm:grid-cols-[auto_1fr_auto_auto] sm:items-center">
+          <div key={ref(st)} className="grid gap-2 rounded-lg border p-3 sm:grid-cols-[auto_1fr_auto_auto] sm:items-center">
             <div className="flex gap-1">
               <Button size="icon-sm" variant="ghost" aria-label="Move up" disabled={i === 0} onClick={() => move(i, -1)}>
                 <ArrowUp />
@@ -106,7 +127,9 @@ export function StagesEditor({ initial }: { initial: Stage[] }) {
           variant="outline"
           className="justify-self-start"
           disabled={stages.length >= 20}
-          onClick={() => setStages((s) => [...s, { name: "New stage", color: "#64748b", isWon: false, isLost: false, leadCount: 0 }])}
+          onClick={() =>
+            setStages((s) => [...s, { tempId: `tmp-${++tempCounter}`, name: "New stage", color: "#64748b", isWon: false, isLost: false, leadCount: 0 }])
+          }
         >
           <Plus /> Add stage
         </Button>
@@ -126,8 +149,8 @@ export function StagesEditor({ initial }: { initial: Stage[] }) {
                     value={d.moveTo}
                     onChange={(e) => setDeletions((all) => all.map((x) => (x.id === d.id ? { ...x, moveTo: e.target.value } : x)))}
                   >
-                    {stages.map((st, i) => (
-                      <option key={optionValue(st, i)} value={optionValue(st, i)}>
+                    {stages.map((st) => (
+                      <option key={ref(st)} value={ref(st)}>
                         {st.name}
                       </option>
                     ))}

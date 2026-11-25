@@ -215,7 +215,7 @@ export function KanbanBoard({
       );
     }
 
-    const res = await moveLead(id, stageId, prev, next);
+    const res = await moveLead(id, stageId, prev, next).catch(() => ({ ok: false as const, error: "Couldn't move the lead. Try again." }));
     if (!res.ok) {
       toast.error(res.error);
       setLeads(initialLeads);
