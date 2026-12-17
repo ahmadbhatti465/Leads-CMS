@@ -15,7 +15,10 @@ export const getUserId = cache(async (): Promise<string | null> => {
   const session = await auth().catch(() => null);
   const id = session?.user?.id;
   if (!id) return null;
-  const user = await col.users().findOne({ _id: id }, { projection: { sessionVersion: 1 } });
+  // If the database can't be reached, treat as unsigned-in instead of crashing.
+  const user = await col.users()
+    .findOne({ _id: id }, { projection: { sessionVersion: 1 } })
+    .catch(() => null);
   if (!user || (user.sessionVersion ?? 0) !== (session.sessionVersion ?? 0)) return null;
   return user._id;
 });
