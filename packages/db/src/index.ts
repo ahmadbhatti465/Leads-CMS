@@ -24,17 +24,25 @@ import { DEFAULT_STAGES } from "./defaults";
 
 const globalForMongo = globalThis as unknown as { mongoClient?: MongoClient };
 
+function mongoUrl(): string {
+  // DATABASE_URL is the canonical variable; fall back to MONGODB_URI (what
+  // Vercel sets when you connect a MongoDB Atlas integration) so the app works
+  // without adding a second environment variable.
+  return process.env.DATABASE_URL ?? process.env.MONGODB_URI ?? "";
+}
+
 function client(): MongoClient {
-  if (!process.env.DATABASE_URL) throw new Error("DATABASE_URL is not set");
+  const url = mongoUrl();
+  if (!url) throw new Error("DATABASE_URL (or MONGODB_URI) is not set");
   // One client per process, reused across hot reloads in dev. The driver connects on first use, so
   // importing this module never needs a database (e.g. `next build` collecting page data).
-  globalForMongo.mongoClient ??= new MongoClient(process.env.DATABASE_URL);
+  globalForMongo.mongoClient ??= new MongoClient(url);
   return globalForMongo.mongoClient;
 }
 
-/** The app database (the name in DATABASE_URL, e.g. `/leadflow`; "leadflow" if none is given). */
+/** The app database (the name in DATABASE_URL/MONGODB_URI, e.g. `/leadflow`; "leadflow" if none is given). */
 export function db(): Db {
-  const name = new URL(process.env.DATABASE_URL ?? "mongodb://x/").pathname.replace(/^\//, "") || "leadflow";
+  const name = new URL(mongoUrl() ?? "mongodb://x/").pathname.replace(/^\//, "") || "leadflow";
   return client().db(name);
 }
 
