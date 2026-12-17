@@ -50,7 +50,7 @@ export const { handlers, auth, signIn, signOut } = NextAuth({
       return session;
     },
     authorized({ auth, request }) {
-      const { pathname } = request.nextUrl;
+      const pathname = request?.nextUrl?.pathname;
       const isPublic = pathname === "/login" || pathname === "/setup";
       return isPublic || !!auth?.user;
     },

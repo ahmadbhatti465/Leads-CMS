@@ -10,7 +10,9 @@ import { loadSettings } from "@/lib/settings";
  * (e.g. after a DB reset), and a password change invalidates every session issued before it.
  */
 export const getUserId = cache(async (): Promise<string | null> => {
-  const session = await auth();
+  // If the session can't be read (e.g. invalid cookie, missing AUTH_SECRET), treat as unsigned-in
+  // so the login page still renders instead of throwing a 500.
+  const session = await auth().catch(() => null);
   const id = session?.user?.id;
   if (!id) return null;
   const user = await col.users().findOne({ _id: id }, { projection: { sessionVersion: 1 } });
