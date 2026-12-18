@@ -19,7 +19,11 @@
     "start": "npm run start -w @leadflow/web",
     "start:all": "npm run db:setup && npm run dev",
     "start:prod": "npm run db:setup && npm run start",
-    "db:reset-password": "npm run reset-password -w @leadflow/db --"
+    "db:reset-password": "npm run reset-password -w @leadflow/db --",
+    "docker:up": "docker compose up -d --build",
+    "docker:down": "docker compose down",
+    "docker:logs": "docker compose logs -f web",
+    "docker:seed": "docker compose run --rm web seed"
   },
   "allowScripts": {
     "esbuild@0.28.2": true,

@@ -39,7 +39,7 @@ tasks, templates, scoring or analytics; phases below that describe them are hist
 | Import | papaparse (CSV), SheetJS `xlsx` community build (XLSX), libphonenumber-js |
 | Tests | Vitest (web) |
 | CI | GitHub Actions: lint, typecheck, test |
-| Run | Terminal only: `npm run start:all` (`scripts/mongo.mjs` + `next dev`); no Docker, no VPS setup (removed 2026-11-17) |
+| Run | Terminal: `npm run start:all` (`db:setup` + `next dev`), or Docker: `docker compose up -d --build` (`web` + `mongo:8`, indexes applied by the entrypoint) |
 
 ---
 
@@ -363,6 +363,19 @@ services and can pay. Done in this order:
 ---
 
 ## Current status (2026-11-25)
+
+**Vercel readiness (19 Dec):** added `Dockerfile.vercel` (same multi-stage build without
+`mongodump`/volume/healthcheck, for Vercel's Container Runtime) and Vercel deploy steps in README
+(Atlas `DATABASE_URL`, `AUTH_URL`, `PORT=3000`, `SETUP_TOKEN`). Backups detect Vercel (`backupsAvailable()`,
+tested): the settings card explains to use Atlas backups / Export all data and `runBackup()` refuses
+there; `docker-entrypoint.sh` is reused unchanged (waits for Mongo, `db:setup`, then `next start`).
+
+**Docker setup (18 Dec):** added `Dockerfile` (multi-stage: deps → Next build → runtime with
+MongoDB Database Tools for `mongodump`), `docker-compose.yml` (`mongo:8` with auth + healthcheck and
+`web`, named volumes `mongo-data` and `backups`), `.dockerignore` and `scripts/docker-entrypoint.sh`
+(waits for MongoDB, runs `db:setup`, then starts the app / handles `seed` and `setup` commands).
+`.env.example` gained `MONGO_ROOT_USERNAME`, `MONGO_ROOT_PASSWORD`, `WEB_PORT`; root npm scripts
+`docker:up`, `docker:down`, `docker:logs`, `docker:seed`. README has a Docker section.
 
 **Pages & components audit (25 Nov, latest):** fixed: (1) pipeline-stage editor re-syncs after save
 (saving twice created new stages again) and refers to unsaved stages by a temp id, not position;

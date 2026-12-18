@@ -16,7 +16,8 @@ said and agreed. Two rules shape everything:
 1. **LeadFlow never sends anything.** You talk to clients in your own email, WhatsApp, DMs or calls,
    then log (or paste) the conversation on the client's page.
 2. **Everything is free and self-hosted.** No AI, no paid services, no notifications. The app and its
-   database run on your machine, started from the terminal (no Docker).
+   database run on your machine — from the terminal, or as two Docker containers
+   (`docker compose up -d --build`: `web` + `mongo`).
 
 ### The running pieces
 
@@ -34,8 +35,8 @@ said and agreed. Two rules shape everything:
 
 | Piece | Code | Started by | Port |
 |---|---|---|---|
-| Web app | `apps/web/src` | `npm run dev` | 3000 |
-| MongoDB | `packages/db` | the MongoDB Windows service | 27017 |
+| Web app | `apps/web/src` | `npm run dev` (or the `web` container) | 3000 |
+| MongoDB | `packages/db` | the MongoDB service (or the `mongo` container) | 27017 |
 
 `npm run start:all` runs `npm run db:setup` (creates any missing indexes) and then `next dev`.
 
@@ -73,6 +74,8 @@ Leads-CMS/
 
 - **One `.env` file at the repo root** is shared by everything. The web app loads it through
   `scripts/with-env.mjs`, which reads `.env` (if it exists) and then starts Next.js (or a db script).
+- **Hosting:** self-hosted (terminal or `docker compose`) or Vercel with `Dockerfile.vercel`. On Vercel
+  (`VERCEL=1`) backups are disabled because the filesystem is temporary; see README for the env vars.
 - **Important variables:** `DATABASE_URL`, `AUTH_SECRET`, `BACKUP_DIR` / `BACKUP_KEEP` /
   `BACKUP_ENCRYPTION_KEY`. Every variable is documented in
   `.env.example`.

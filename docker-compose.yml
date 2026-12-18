@@ -1,0 +1,65 @@
+# LeadFlow — web app + MongoDB 8.
+#
+#   docker compose up -d --build          start (http://localhost:3000)
+#   docker compose logs -f web            follow the app log
+#   docker compose run --rm web seed      owner account + 20 sample leads
+#   docker compose down                   stop (data stays in the volumes)
+#
+# Reads the repo-root .env for AUTH_SECRET, SETUP_TOKEN, BACKUP_* and
+# MONGO_ROOT_PASSWORD. Inside the compose network the database host is `mongo`.
+
+name: leadflow
+
+services:
+  mongo:
+    image: mongo:8
+    restart: unless-stopped
+    environment:
+      MONGO_INITDB_ROOT_USERNAME: ${MONGO_ROOT_USERNAME:-leadflow}
+      MONGO_INITDB_ROOT_PASSWORD: ${MONGO_ROOT_PASSWORD:?Set MONGO_ROOT_PASSWORD in the repo-root .env (URL-safe, e.g. hex)}
+    volumes:
+      - mongo-data:/data/db
+    # Not published on the host: only the web container reaches the database.
+    expose:
+      - "27017"
+    healthcheck:
+      test:
+        - CMD-SHELL
+        - >-
+          mongosh --quiet --authenticationDatabase admin
+          -u "$$MONGO_INITDB_ROOT_USERNAME" -p "$$MONGO_INITDB_ROOT_PASSWORD"
+          --eval "db.adminCommand('ping').ok" | grep -q 1
+      interval: 5s
+      timeout: 5s
+      retries: 20
+      start_period: 15s
+
+  web:
+    build: .
+    restart: unless-stopped
+    depends_on:
+      mongo:
+        condition: service_healthy
+    environment:
+      # Compose ignores the .env DATABASE_URL (that one points at the host's MongoDB).
+      DATABASE_URL: mongodb://${MONGO_ROOT_USERNAME:-leadflow}:${MONGO_ROOT_PASSWORD:?Set MONGO_ROOT_PASSWORD in the repo-root .env (URL-safe, e.g. hex)}@mongo:27017/leadflow?authSource=admin
+      AUTH_URL: ${AUTH_URL:-http://localhost:3000}
+      AUTH_SECRET: ${AUTH_SECRET:?Set AUTH_SECRET in the repo-root .env}
+      AUTH_TRUST_HOST: "true"
+      SETUP_TOKEN: ${SETUP_TOKEN:-}
+      TRUSTED_PROXY_HOPS: ${TRUSTED_PROXY_HOPS:-1}
+      BACKUP_DIR: /app/backups
+      BACKUP_KEEP: ${BACKUP_KEEP:-14}
+      BACKUP_ENCRYPTION_KEY: ${BACKUP_ENCRYPTION_KEY:-}
+      # Only used by `docker compose run --rm web seed` (never required for normal start).
+      SEED_OWNER_EMAIL: ${SEED_OWNER_EMAIL:-}
+      SEED_OWNER_PASSWORD: ${SEED_OWNER_PASSWORD:-}
+      SEED_OWNER_NAME: ${SEED_OWNER_NAME:-}
+    ports:
+      - "${WEB_PORT:-3000}:3000"
+    volumes:
+      - backups:/app/backups
+
+volumes:
+  mongo-data:
+  backups:

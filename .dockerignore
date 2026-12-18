@@ -1,0 +1,36 @@
+# Version control / local state
+.git
+.gitignore
+.gitattributes
+node_modules
+**/node_modules
+.mongo-data
+backups
+coverage
+*.tsbuildinfo
+**/tsconfig.tsbuildinfo
+__pycache__
+*.pyc
+.venv
+.pytest_cache
+.ruff_cache
+.DS_Store
+.vercel
+
+# Secrets and local config — compose passes environment variables instead.
+.env
+.env.*
+!.env.example
+
+# Build output and caches — rebuilt inside the image.
+.next
+**/.next
+out
+build
+dist
+
+# Docker files themselves
+Dockerfile
+.dockerignore
+docker-compose.yml
+docker-compose*.yml

@@ -1,0 +1,51 @@
+# Vercel Container Runtime image (one stateless container, no compose).
+# Vercel detects Dockerfile.vercel and builds it instead of the Next.js builder.
+# Unlike Dockerfile: no mongodump (backups are disabled on Vercel), no volume or healthcheck.
+# Keep the stages in sync with Dockerfile when the build changes.
+
+# ── Dependencies ──
+FROM node:22-bookworm-slim AS deps
+WORKDIR /app
+COPY package.json package-lock.json ./
+COPY apps/web/package.json ./apps/web/
+COPY packages/db/package.json ./packages/db/
+RUN npm ci
+
+# ── Build ──
+FROM node:22-bookworm-slim AS builder
+WORKDIR /app
+ENV NEXT_TELEMETRY_DISABLED=1
+COPY --from=deps /app ./
+COPY . .
+# Drop the build cache so it doesn't end up in the runtime image.
+RUN npm run build && rm -rf apps/web/.next/cache
+
+# ── Runtime ──
+FROM node:22-bookworm-slim AS runner
+WORKDIR /app
+
+ENV NODE_ENV=production \
+    NEXT_TELEMETRY_DISABLED=1 \
+    PORT=3000
+
+# App dependencies + build output (owned by the non-root `node` user that ships with the image).
+COPY --from=builder --chown=node:node /app/node_modules ./node_modules
+COPY --from=builder --chown=node:node /app/apps/web/node_modules ./apps/web/node_modules
+COPY --from=builder --chown=node:node /app/packages/db/node_modules ./packages/db/node_modules
+COPY --from=builder --chown=node:node /app/package.json /app/package-lock.json ./
+COPY --from=builder --chown=node:node /app/apps/web/.next ./apps/web/.next
+COPY --from=builder --chown=node:node /app/apps/web/public ./apps/web/public
+COPY --from=builder --chown=node:node /app/apps/web/package.json /app/apps/web/next.config.ts /app/apps/web/tsconfig.json ./apps/web/
+COPY --from=builder --chown=node:node /app/packages/db/package.json /app/packages/db/tsconfig.json ./packages/db/
+COPY --from=builder --chown=node:node /app/packages/db/src ./packages/db/src
+COPY --from=builder --chown=node:node /app/packages/db/scripts ./packages/db/scripts
+COPY --from=builder --chown=node:node /app/scripts ./scripts
+
+RUN sed -i 's/\r$//' /app/scripts/docker-entrypoint.sh \
+    && chmod +x /app/scripts/docker-entrypoint.sh
+
+USER node
+EXPOSE 3000
+
+ENTRYPOINT ["/app/scripts/docker-entrypoint.sh"]
+CMD ["start"]

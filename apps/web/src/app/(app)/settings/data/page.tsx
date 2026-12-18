@@ -2,7 +2,7 @@ import type { Metadata } from "next";
 import { Download, FileJson } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardFooter, CardHeader, CardTitle } from "@/components/ui/card";
-import { backupDir, listBackups } from "@/lib/backup";
+import { backupDir, backupsAvailable, listBackups } from "@/lib/backup";
 import { requireUserId } from "@/lib/session";
 import { BackupButton } from "./backup-button";
 
@@ -10,7 +10,8 @@ export const metadata: Metadata = { title: "Backup & export" };
 
 export default async function DataPage() {
   await requireUserId();
-  const backups = await listBackups();
+  const canBackup = backupsAvailable();
+  const backups = canBackup ? await listBackups() : [];
   const keep = Number(process.env.BACKUP_KEEP ?? 14);
 
   return (
@@ -34,6 +35,7 @@ export default async function DataPage() {
         </CardFooter>
       </Card>
 
+      {canBackup ? (
       <Card>
         <CardHeader>
           <CardTitle>Database backups</CardTitle>
@@ -61,6 +63,18 @@ export default async function DataPage() {
           <BackupButton />
         </CardFooter>
       </Card>
+      ) : (
+        <Card>
+          <CardHeader>
+            <CardTitle>Database backups</CardTitle>
+            <CardDescription>
+              Backups aren’t available on this host (Vercel): the app’s filesystem is temporary, so a backup written
+              there would be lost when the instance stops. Use your MongoDB Atlas cluster’s backup or snapshot feature
+              instead — or <strong>Export all data</strong> above for a copy you keep.
+            </CardDescription>
+          </CardHeader>
+        </Card>
+      )}
     </div>
   );
 }

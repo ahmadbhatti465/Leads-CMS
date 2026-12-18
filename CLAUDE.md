@@ -22,12 +22,14 @@ end to end.
 |---|---|
 | `apps/web` | Next.js 16 App Router app (`src/app`), business logic (`src/lib`), UI (`src/components`, shadcn-style on Radix in `components/ui`) |
 | `packages/db` | MongoDB access with the official driver: document types (`src/types.ts`), typed collections `col.*`, `ensureIndexes()`, seed (`@leadflow/db`) |
-| `scripts/` | `with-env.mjs` (loads root `.env`), `decrypt-backup.mjs` |
+| `scripts/` | `with-env.mjs` (loads root `.env`), `decrypt-backup.mjs`, `docker-entrypoint.sh` |
+| `Dockerfile`, `docker-compose.yml`, `.dockerignore`, `Dockerfile.vercel` | Docker setup: `web` + `mongo:8` containers for self-hosting, volumes for Mongo data and backups; `Dockerfile.vercel` is the slim single-container image for Vercel's Container Runtime (no `mongodump`) |
 
 ## Run & check
 
 ```bash
-# MongoDB runs as a plain local service on :27017 (no replica set). No Docker.
+# MongoDB runs as a plain local service on :27017 (no replica set) — or in Docker:
+# docker compose up -d --build, then http://localhost:3000.
 npm run start:all          # db:setup (indexes) + web dev server → http://localhost:3000
 npm run dev                # web only
 

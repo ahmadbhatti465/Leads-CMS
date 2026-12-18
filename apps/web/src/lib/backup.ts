@@ -8,6 +8,11 @@ import { backupKey, encryptStream } from "./backup-crypto";
 const PREFIX = "leadflow-";
 const isBackupFile = (f: string) => f.startsWith(PREFIX) && (f.endsWith(".archive.gz") || f.endsWith(".archive.gz.enc"));
 
+/** False on Vercel: its filesystem is temporary, so a backup written there is lost when the instance stops. */
+export function backupsAvailable(env: Record<string, string | undefined> = process.env) {
+  return env.VERCEL !== "1";
+}
+
 /** Repo root: npm scripts run from apps/web. */
 function repoRoot() {
   return process.cwd().replace(/[\\/]apps[\\/]web$/, "");
@@ -33,6 +38,9 @@ export function mongoTool(name: "mongodump" | "mongorestore") {
  * With BACKUP_ENCRYPTION_KEY set, the file is encrypted (….archive.gz.enc; see lib/backup-crypto.ts).
  */
 export async function runBackup(): Promise<{ file: string; bytes: number; removed: string[] }> {
+  if (!backupsAvailable()) {
+    throw new Error("Backups aren't available on Vercel — use MongoDB Atlas backups or Export all data.");
+  }
   const url = process.env.DATABASE_URL;
   if (!url) throw new Error("DATABASE_URL is not set");
   const dir = backupDir();

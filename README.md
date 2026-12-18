@@ -20,12 +20,15 @@ every conversation with them, so you can always look back at what was said.
 | Your data | "Back up now" (`mongodump`, keeps 14), "Export all data" (JSON), do-not-contact list |
 
 **Stack:** Next.js 16 (App Router, TypeScript, Tailwind, shadcn-style UI on Radix), Auth.js, MongoDB 8
-through the official `mongodb` Node.js driver. No Docker: everything runs from the terminal.
+through the official `mongodb` Node.js driver. Runs from the terminal or as Docker containers
+(`docker compose up -d --build`).
 
 ```
 apps/web       Next.js app
 packages/db    MongoDB access: document types, collections, indexes, seed
-scripts/       with-env.mjs (loads .env), decrypt-backup.mjs
+scripts/       with-env.mjs (loads .env), decrypt-backup.mjs, docker-entrypoint.sh
+Dockerfile     web image (Next.js build + mongodump)
+docker-compose.yml  web + MongoDB 8, volumes for data and backups
 ```
 
 Docs: [PLAN.md](PLAN.md) — architecture, schema, checklist and **current status / open items** ·
@@ -45,6 +48,8 @@ On Windows all of it installs with winget (an admin prompt appears for some):
 ```powershell
 winget install MongoDB.Server MongoDB.Shell MongoDB.DatabaseTools
 ```
+
+With Docker you only need Docker Desktop / Docker Engine (Compose v2); MongoDB runs in a container.
 
 ## Install
 
@@ -81,6 +86,85 @@ For everyday use without dev reloads: `npm run build` once (and after every upda
 
 > Use `127.0.0.1` (not `localhost`) in `DATABASE_URL` on Windows — `localhost` tries IPv6 first and can stall.
 
+### Run with Docker (optional)
+
+Needs Docker Engine / Docker Desktop with Compose v2. The stack is two containers: `web` (the app)
+and `mongo` (MongoDB 8, not published on the host). Data and backups live in named volumes, so
+`docker compose down` keeps everything.
+
+1. In the root `.env`, set `AUTH_SECRET` (same command as above) and add a URL-safe MongoDB password:
+   ```powershell
+   node -e "console.log(require('crypto').randomBytes(24).toString('hex'))"
+   ```
+   Put it in `.env` as `MONGO_ROOT_PASSWORD=...` (optionally change `MONGO_ROOT_USERNAME`, `WEB_PORT`).
+   Compose builds the container's `DATABASE_URL` itself (`mongo:27017/leadflow`); the `DATABASE_URL`
+   above stays for non-Docker runs.
+2. Build and start:
+   ```powershell
+   npm run docker:up        # docker compose up -d --build
+   docker compose logs -f web
+   ```
+   Open <http://localhost:3000>. On startup the container waits for MongoDB and applies the indexes
+   (`db:setup`), then starts the production server. First run: create the owner on `/setup`
+   (`SETUP_TOKEN` applies if set in `.env`).
+3. Optional sample data (owner + 20 leads) — set `SEED_OWNER_PASSWORD` (12+ chars, not the example
+   value) in `.env` first:
+   ```powershell
+   npm run docker:seed      # docker compose run --rm web seed
+   ```
+4. Everyday commands:
+   ```powershell
+   npm run docker:down      # stop the containers (volumes and data stay)
+   docker compose up -d     # start again
+   docker compose build --no-cache web && docker compose up -d   # rebuild after updating the code
+   ```
+   Logs: `npm run docker:logs`. Backups: **Settings → Backup & export → Back up now** writes
+   `leadflow-*.archive.gz(.enc)` into the `backups` volume (`/app/backups`); `mongodump` is bundled in
+   the image. Copy them out with `docker compose cp web:/app/backups ./backups-copy`. The `web` image
+   also contains `scripts/decrypt-backup.mjs` if you set `BACKUP_ENCRYPTION_KEY`.
+5. Put it behind HTTPS on a server: point a reverse proxy (Caddy, nginx, Traefik) at
+   `http://127.0.0.1:${WEB_PORT}` and set `AUTH_URL=https://your-domain` and a strong `SETUP_TOKEN`
+   in `.env`. Keep a single `web` container — the login rate limiter is in memory. If the proxy adds
+   one `X-Forwarded-For` entry, leave `TRUSTED_PROXY_HOPS=1`. Ensure the proxy allows request bodies
+   larger than 4 MB (lead imports).
+
+### Deploy to Vercel with Docker
+
+Vercel runs a single root container image as a stateless Function (Container Runtime, beta).
+`Dockerfile.vercel` is picked up automatically instead of the Next.js builder; `docker-compose.yml`
+and the `mongo` service are **not** used on Vercel.
+
+1. Create a free MongoDB Atlas cluster + database user and copy the connection string for the
+   `leadflow` database, e.g.
+   `mongodb+srv://user:pass@cluster.mongodb.net/leadflow?retryWrites=true&w=majority`.
+   In Atlas → Network Access, allow Vercel (`0.0.0.0/0` with a strong password is the simplest).
+2. Push the repo to GitHub/GitLab/Bitbucket and import it in Vercel with **Root Directory** = repo
+   root. Vercel detects `Dockerfile.vercel` and selects the Container runtime.
+3. Add these Environment Variables for Production (Project → Settings → Environment Variables):
+
+   | Variable | Value |
+   |---|---|
+   | `DATABASE_URL` | your Atlas URI above |
+   | `AUTH_SECRET` | 32+ random bytes, base64 (same command as above) |
+   | `AUTH_URL` | `https://<your-production-domain>` |
+   | `AUTH_TRUST_HOST` | `true` |
+   | `SETUP_TOKEN` | a long random string (protects `/setup`) |
+   | `PORT` | `3000` (tells Vercel which port the container listens on) |
+
+   Do not set `MONGO_ROOT_*`, `WEB_PORT`, or `BACKUP_*`.
+4. Deploy, open the URL and create the owner on `/setup` (enter `SETUP_TOKEN`). Or seed from your
+   machine against Atlas — real environment variables override `.env`, and in production shells use a
+   12+ character `SEED_OWNER_PASSWORD`:
+   ```powershell
+   $env:DATABASE_URL = "mongodb+srv://..."; $env:SEED_OWNER_EMAIL = "you@example.com"
+   $env:SEED_OWNER_PASSWORD = "a-long-password-12-plus"; npm run db:seed
+   ```
+5. Things to know on Vercel: instances scale to zero after 5 minutes idle (the next request
+   cold-starts the container and re-runs `db:setup`, a few seconds); request and response bodies are
+   capped at 4.5 MB; and **"Back up now" is disabled** (its filesystem is temporary) — use MongoDB
+   Atlas backups/snapshots or **Export all data**. Keep one container instance in mind for the login
+   rate limiter, which is in memory.
+
 **If you open the app from other devices:**
 - Set `SETUP_TOKEN` before the first start: `/setup` (creating the owner account) then asks for it, so
   nobody else can claim the account first. Or create the owner with `npm run db:seed` instead.
@@ -108,7 +192,9 @@ For everyday use without dev reloads: `npm run build` once (and after every upda
 
 - **Settings → Backup & export → Back up now** runs `mongodump` into `./backups` (`BACKUP_DIR`), keeping
   the newest 14 (`BACKUP_KEEP`). It finds `mongodump` on PATH, in the default Windows install folder, or
-  in `MONGO_TOOLS_DIR`. Nothing runs on a schedule — click it regularly.
+  in `MONGO_TOOLS_DIR`. Nothing runs on a schedule — click it regularly. On Vercel this button is
+  disabled (`Dockerfile.vercel` leaves out `mongodump` and Vercel's filesystem is temporary); use Atlas
+  backups/snapshots or **Export all data** there.
 - Backups hold every lead's contact details. Set `BACKUP_ENCRYPTION_KEY` (32 random bytes, base64) and
   they're written encrypted (AES-256-GCM) as `….archive.gz.enc`. **Keep a copy of that key somewhere other
   than the server** — without it the backups can't be restored. Without the key they're plain `.archive.gz`,
